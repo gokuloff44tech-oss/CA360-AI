@@ -763,3 +763,17 @@ def test_elevenlabs_tts_and_key_redaction(monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr("app.routes.assistant_reg.synthesize_elevenlabs_speech", lambda *args, **kwargs: (None, "elevenlabs_unavailable"))
         fail = client.post("/api/assistant/tts", json={"text": "Fallback check"})
         assert fail.status_code == 503
+
+        proj = client.post(
+            "/api/assistant/chat",
+            json={"client_id": "c1", "question": "What is CA360 AI and how does it help CA firms?"},
+        )
+        assert proj.status_code == 200
+        assert "HackNorth 2026" in proj.json()["answer"]
+
+        reg_chat = client.post(
+            "/api/assistant/chat",
+            json={"client_id": "c1", "question": "How does IMS affect GSTR-3B ITC claims?"},
+        )
+        assert reg_chat.status_code == 200
+        assert len(reg_chat.json()["citations"]) >= 1

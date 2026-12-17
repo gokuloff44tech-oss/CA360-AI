@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
+from app.ai.knowledge import build_gemini_prompt, build_workspace_context, compose_grounded_reply
 from app.ai.llm import call_ai_gateway, generate_gemini_response, synthesize_elevenlabs_speech
 from app.ai.orchestrator import answer_ca_question, run_orchestrator_workflow
 from app.ai.prompts import ASK_CA360_SYSTEM_PROMPT
@@ -42,6 +43,7 @@ class AssistantChatRequest(BaseModel):
     client_id: str = Field(min_length=1)
     period: Optional[str] = None
     question: str = Field(min_length=1, max_length=2000)
+    history: List[Dict[str, str]] = []
 
     @field_validator("question", "client_id")
     @classmethod
@@ -144,12 +146,15 @@ def assistant_chat(body: AssistantChatRequest):
     target_period = body.period or client["financial_period"]
     evidence = _collect_client_evidence(body.client_id, target_period)
     allowed_ids = [e["finding_id"] for e in evidence]
+    ctx = build_workspace_context(body.client_id, target_period, evidence)
 
     gateway_payload = {
         "client_id": body.client_id,
         "period": target_period,
         "question": body.question,
         "evidence": evidence,
+        "context": ctx,
+        "history": body.history[-6:],
     }
     ai_resp, status = call_ai_gateway("/chat", gateway_payload)
     if status == "live_ai" and ai_resp and str(ai_resp.get("answer") or "").strip():
@@ -162,14 +167,7 @@ def assistant_chat(body: AssistantChatRequest):
             "mode": "live_ai",
         }
 
-    missing_summary = db.get_missing_documents_summary(body.client_id, period=target_period)
-    gemini_prompt = (
-        f"{ASK_CA360_SYSTEM_PROMPT}\n\n"
-        f"Client: {client['name']} ({body.client_id}) | Period: {target_period} | Readiness: {client['readiness_score']}%\n"
-        f"Missing Documents: {json.dumps(missing_summary.get('missing_documents', []))}\n"
-        f"Verified Evidence JSON: {json.dumps(evidence)}\n"
-        f"Question: {body.question}"
-    )
+    gemini_prompt = build_gemini_prompt(body.question, ctx, history=body.history)
     gemini_answer = generate_gemini_response(gemini_prompt)
     if gemini_answer:
         return {
@@ -180,35 +178,12 @@ def assistant_chat(body: AssistantChatRequest):
             "mode": "live_gemini",
         }
 
-    # Honest deterministic fallback strictly from client evidence (never pretends to be live AI)
-    if not evidence:
-        missing = db.get_missing_documents_summary(body.client_id, period=target_period)
-        if missing.get("missing_documents"):
-            answer = (
-                f"No reconciliation discrepancies are recorded for {client['name']} ({target_period}), "
-                f"but {len(missing['missing_documents'])} required document(s) remain missing: "
-                f"{', '.join(missing['missing_documents'])}."
-            )
-        else:
-            answer = (
-                f"No open discrepancies or missing records were found in workspace evidence for "
-                f"{client['name']} ({target_period})."
-            )
-    else:
-        lines = []
-        for ev in evidence[:5]:
-            lines.append(
-                f"{ev['invoice_id'] or ev['finding_id']} ({ev['status']}): "
-                f"Books={ev['books_value']}, GSTR-2B={ev['gstr2b_value']}"
-            )
-        answer = (
-            f"Deterministic evidence summary for {client['name']} ({target_period}) "
-            f"[{len(evidence)} item(s) requiring CA attention]: " + "; ".join(lines)
-        )
+    # Rich deterministic workspace & project RAG answer (never pretends to be live AI)
+    answer, citations = compose_grounded_reply(body.question, ctx, evidence)
 
     return {
         "answer": answer,
-        "citations": [],
+        "citations": citations,
         "evidence_ids": allowed_ids,
         "review_required": True,
         "mode": "deterministic_fallback",

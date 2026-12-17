@@ -49,6 +49,9 @@ interface State {
   investigatedExceptions: string[];
   backendOnline: boolean;
   backendChecked: boolean;
+  geminiEnabled: boolean;
+  elevenlabsEnabled: boolean;
+  voiceAutoPlay: boolean;
   regulations: RegulatoryRecord[];
 }
 
@@ -80,6 +83,7 @@ interface Actions {
   updateConversation: (id: string, patch: Partial<Conversation>) => void;
   deleteConversation: (id: string) => void;
   setTheme: (t: 'light' | 'dark') => void;
+  setVoiceAutoPlay: (v: boolean) => void;
   markException: (id: string, status: State['gstExceptionStatus'][string]) => void;
   logActivity: (kind: ActivityEvent['kind'], message: string, clientId?: string | null) => void;
   resetDemo: () => void;
@@ -142,6 +146,9 @@ const initial = (): State => ({
   investigatedExceptions: [],
   backendOnline: false,
   backendChecked: false,
+  geminiEnabled: false,
+  elevenlabsEnabled: false,
+  voiceAutoPlay: false,
   regulations: [],
 });
 
@@ -182,7 +189,7 @@ export const useStore = create<State & Actions>()(
           return false;
         }
         try {
-          const { dash, clientsResp, docsResp, regResp } = await fetchWorkspaceSnapshot();
+          const { dash, clientsResp, docsResp, regResp, statusResp } = await fetchWorkspaceSnapshot();
           if (!dash) {
             set({ backendOnline: false, backendChecked: true });
             return false;
@@ -218,6 +225,8 @@ export const useStore = create<State & Actions>()(
           set({
             backendOnline: true,
             backendChecked: true,
+            geminiEnabled: Boolean(statusResp?.gemini_configured),
+            elevenlabsEnabled: Boolean(statusResp?.elevenlabs_configured),
             clients: mappedClients.length ? mappedClients : get().clients,
             selectedClientId: resolvedSelected,
             documents: mappedDocs,
@@ -442,6 +451,7 @@ export const useStore = create<State & Actions>()(
       deleteConversation: id => set(s => ({ conversations: s.conversations.filter(c => c.id !== id) })),
 
       setTheme: t => set({ theme: t }),
+      setVoiceAutoPlay: v => set({ voiceAutoPlay: v }),
 
       markException: (id, status) =>
         set(s => ({

@@ -329,11 +329,12 @@ export async function checkBackendHealth(): Promise<boolean> {
 }
 
 export async function fetchWorkspaceSnapshot() {
-  const [dash, clientsResp, docsResp, regResp] = await Promise.all([
+  const [dash, clientsResp, docsResp, regResp, statusResp] = await Promise.all([
     apiCall<Record<string, unknown>>('/api/dashboard'),
     apiCall<{ clients?: Array<Record<string, unknown>> }>('/api/clients?include_archived=true'),
     apiCall<{ documents?: Array<Record<string, unknown>> }>('/api/documents'),
     apiCall<{ regulations?: Array<Record<string, unknown>> }>('/api/regulations'),
+    apiCall<Record<string, unknown>>('/api/system/status').catch(() => null),
   ]);
-  return { dash, clientsResp, docsResp, regResp };
+  return { dash, clientsResp, docsResp, regResp, statusResp };
 }

@@ -183,6 +183,7 @@ export interface ChatMessage {
   text: string;
   at: string;
   evidence?: { label: string; kind: 'gst' | 'audit' | 'doc' | 'task'; refId?: string }[];
+  citations?: { source: string; document_type?: string; provision?: string; url?: string }[];
   source?: string;
 }
 
