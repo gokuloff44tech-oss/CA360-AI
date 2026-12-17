@@ -1,0 +1,380 @@
+import {
+  AlertTriangle, CheckCircle2, Download, Play, RefreshCw, RotateCcw,
+  Scale, Upload, FileSpreadsheet, ArrowRight,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { PageHeader } from '@/components/AppLayout';
+import { Badge, Drawer, EmptyState } from '@/components/ui';
+import { TAX_PERIODS, type ReconException } from '@/types';
+import {
+  answerQuestion, fmtRupees, fmtRupeesShort, parseReconCsv, runReconciliation,
+  sampleGstr2bCsv, samplePurchaseCsv,
+} from '@/lib/recon';
+import { downloadCsv, parseCsvText } from '@/lib/service';
+import { draftKey, useStore } from '@/store/useStore';
+
+const STEPS = ['Validating records', 'Matching invoices', 'Checking differences', 'Preparing findings'];
+
+export default function GstReconciliation() {
+  const s = useStore();
+  const client = s.clients.find(c => c.id === s.selectedClientId) ?? null;
+  const [period, setPeriod] = useState('November');
+  const [running, setRunning] = useState(false);
+  const [stepIdx, setStepIdx] = useState(-1);
+  const [selected, setSelected] = useState<ReconException | null>(null);
+  const [reviewerNote, setReviewerNote] = useState('');
+  const [csvError, setCsvError] = useState('');
+  const [customBooks, setCustomBooks] = useState<string | null>(null);
+  const [custom2b, setCustom2b] = useState<string | null>(null);
+  const [booksFile, setBooksFile] = useState('');
+  const [file2b, setFile2b] = useState('');
+
+  const key = draftKey(s.selectedClientId, s.financialYear);
+  const result = s.reconResults[key] ?? null;
+  const hasDraft = !!s.reconDrafts[key];
+
+  const exceptions = useMemo(() => result?.rows ?? [], [result]);
+
+  const loadSample = () => {
+    setCustomBooks(samplePurchaseCsv);
+    setCustom2b(sampleGstr2bCsv);
+    setBooksFile('purchase_register.csv');
+    setFile2b('gstr2b_nov2026.csv');
+    setCsvError('');
+    s.setReconDraft(key, { books: [], b2b: [], sourceBooks: 'purchase_register.csv', source2b: 'gstr2b_nov2026.csv' });
+    s.logActivity('check', `GST sample data loaded for ${client?.name ?? 'client'} — ${period} ${s.financialYear}.`, s.selectedClientId);
+  };
+
+  const handleCsv = (which: 'books' | '2b') => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.csv')) { setCsvError('Only CSV files are supported for reconciliation upload in the demo.'); return; }
+    file.text().then(text => {
+      try {
+        const rows = parseCsvText(text);
+        if (which === 'books') { setCustomBooks(text); setBooksFile(file.name); }
+        else { setCustom2b(text); setFile2b(file.name); }
+        setCsvError('');
+        // Pre-validate so bad columns fail fast
+        const { parseErrors } = checkColumns(rows);
+        if (parseErrors) setCsvError(`${file.name}: ${parseErrors}`);
+      } catch (err) {
+        setCsvError(`${file.name}: ${(err as Error).message}`);
+      }
+    });
+  };
+
+  const run = async () => {
+    const booksText = customBooks ?? samplePurchaseCsv;
+    const b2bText = custom2b ?? sampleGstr2bCsv;
+    setRunning(true); setCsvError('');
+    const booksParsed = parseCsvText(booksText);
+    const b2bParsed = parseCsvText(b2bText);
+    const { records: books, parseErrors: e1 } = checkColumns(booksParsed);
+    const { records: b2b, parseErrors: e2 } = checkColumns(b2bParsed);
+    if (e1 || e2) {
+      setCsvError(e1 || e2 || '');
+      setRunning(false);
+      return;
+    }
+    for (let i = 0; i < STEPS.length; i++) {
+      setStepIdx(i);
+      await new Promise(r => setTimeout(r, 340));
+    }
+    const res = runReconciliation({ books, b2b, sourceBooks: booksFile || 'purchase_register.csv', source2b: file2b || 'gstr2b_nov2026.csv' });
+    res.clientId = s.selectedClientId;
+    res.period = `${period} ${s.financialYear}`;
+    s.setReconResult(key, res);
+    s.logActivity('check', `GST reconciliation completed for ${client?.name ?? 'client'} — ${period} ${s.financialYear}: ${res.totals.matched} matched, ${res.totals.mismatches} mismatches, ${res.totals.missingIn2b} missing in GSTR-2B.`, s.selectedClientId);
+    setRunning(false);
+    setStepIdx(-1);
+  };
+
+  const exportResults = () => {
+    if (!result) return;
+    const header = 'Invoice,Supplier,Books Value,GSTR-2B Value,Difference,Status,Reason\n';
+    const rows = result.rows.map(r =>
+      [r.invoiceId, r.supplier, r.booksValue !== null ? r.booksValue / 100 : '', r.gstr2bValue !== null ? r.gstr2bValue / 100 : '', r.difference / 100, r.status, `"${r.reason}"`].join(','),
+    ).join('\n');
+    downloadCsv(`gst_reconciliation_${client?.name ?? 'client'}_${period}.csv`, header + rows);
+  };
+
+  const t = result?.totals;
+  const summary = result ? answerQuestion('Which invoices require my attention?', {
+    client, recon: result, docs: [], missingDocs: [], tasks: [], audit: [],
+  }).text : '';
+
+  return (
+    <div className="animate-fade-in">
+      <PageHeader
+        title="GST Reconciliation"
+        subtitle="Compare purchase records with GSTR-2B and investigate exceptions before professional review."
+      />
+
+      <div className="card p-4">
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div>
+            <label className="label">Client</label>
+            <select value={s.selectedClientId} onChange={e => s.setClient(e.target.value)} className="input !w-56">
+              {s.clients.filter(c => c.status !== 'Archived').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="label">Financial year</label>
+            <select value={s.financialYear} onChange={e => s.setYear(e.target.value)} className="input !w-32">
+              <option value="2026-27">FY 2026–27</option>
+              <option value="2025-26">FY 2025–26</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">Tax period</label>
+            <select value={period} onChange={e => setPeriod(e.target.value)} className="input !w-36">
+              {TAX_PERIODS.map(p => <option key={p}>{p}</option>)}
+            </select>
+          </div>
+          <div className="flex-1" />
+          <label className="btn-secondary cursor-pointer">
+            <Upload size={15} /> Purchase register (CSV)
+            <input type="file" accept=".csv" hidden onChange={handleCsv('books')} />
+          </label>
+          <label className="btn-secondary cursor-pointer">
+            <Upload size={15} /> GSTR-2B (CSV)
+            <input type="file" accept=".csv" hidden onChange={handleCsv('2b')} />
+          </label>
+          <button className="btn-secondary" onClick={loadSample}><FileSpreadsheet size={15} /> Load Sample Data</button>
+          <button className="btn-primary" disabled={running} onClick={run}><Play size={15} /> {running ? 'Running…' : 'Run Reconciliation'}</button>
+          <button className="btn-secondary" onClick={() => { s.resetRecon(key); setCustomBooks(null); setCustom2b(null); setBooksFile(''); setFile2b(''); }}><RotateCcw size={15} /> Reset</button>
+          <button className="btn-secondary" disabled={!result} onClick={exportResults}><Download size={15} /> Export Results</button>
+        </div>
+        {(booksFile || file2b) && (
+          <p className="mt-2 text-[11.5px] text-ink-500">
+            Loaded files — Books: {booksFile || 'default sample'} • GSTR-2B: {file2b || 'default sample'}
+          </p>
+        )}
+        {csvError && (
+          <p className="mt-2 text-[12px] text-red-600 flex items-center gap-1.5"><AlertTriangle size={13} /> {csvError}</p>
+        )}
+      </div>
+
+      {running && (
+        <div className="card p-5 mt-4">
+          <div className="flex items-center gap-2 text-[13px] font-semibold text-ink-900 dark:text-white">
+            <RefreshCw size={15} className="animate-spin text-primary-500" /> Running reconciliation…
+          </div>
+          <ul className="mt-3 space-y-1.5">
+            {STEPS.map((st, i) => (
+              <li key={st} className={`flex items-center gap-2 text-[13px] ${i <= stepIdx ? 'text-ink-900 dark:text-white' : 'text-ink-400'}`}>
+                {i < stepIdx ? <CheckCircle2 size={14} className="text-emerald-600" /> : <span className={`h-1.5 w-1.5 rounded-full ${i === stepIdx ? 'bg-primary-500 animate-pulse' : 'bg-ink-300'}`} />}
+                {st}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {!result && !running && (
+        <div className="card mt-4">
+          <EmptyState
+            icon={<Scale size={24} />}
+            title={hasDraft ? 'Sample data ready' : 'No reconciliation for this period yet'}
+            body={hasDraft
+              ? 'The demo dataset (3 purchase invoices, 2 GSTR-2B records) is loaded. Press "Run Reconciliation" to compare records and surface exceptions.'
+              : 'Load the sample data or upload your own CSV files, then run the reconciliation. Comparisons are computed locally in integer paise.'}
+            action={
+              <div className="flex gap-2">
+                {!hasDraft && <button className="btn-secondary" onClick={loadSample}><FileSpreadsheet size={15} /> Load Sample Data</button>}
+                <button className="btn-primary" onClick={run}><Play size={15} /> Run Reconciliation</button>
+              </div>
+            }
+          />
+          <div className="px-6 pb-6 grid sm:grid-cols-2 gap-3">
+            <button className="btn-secondary !justify-start" onClick={() => downloadCsv('template_purchase_register.csv', 'Invoice ID,Supplier,Supplier GSTIN,Taxable Value\nINV-101,Supplier X,DEMO-29XXXX0001,5000\n')}>
+              <Download size={15} /> Download purchase register template
+            </button>
+            <button className="btn-secondary !justify-start" onClick={() => downloadCsv('template_gstr2b.csv', 'Invoice ID,Supplier,Supplier GSTIN,Taxable Value\nINV-101,Supplier X,DEMO-29XXXX0001,5000\n')}>
+              <Download size={15} /> Download GSTR-2B template
+            </button>
+          </div>
+        </div>
+      )}
+
+      {result && t && !running && (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mt-4">
+            {[
+              { label: 'Purchase invoices', value: String(t.matched + t.mismatches + t.missingIn2b + t.duplicates), tone: 'blue' },
+              { label: 'Matched', value: String(t.matched), tone: 'green' },
+              { label: 'Value mismatches', value: String(t.mismatches), tone: 'amber' },
+              { label: 'Missing in GSTR-2B', value: String(t.missingIn2b), tone: 'red' },
+              { label: 'Books total', value: fmtRupeesShort(t.booksTotal), tone: 'plain' },
+              { label: 'GSTR-2B total', value: fmtRupeesShort(t.gstr2bTotal), tone: 'plain' },
+            ].map(c => (
+              <div key={c.label} className="card p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">{c.label}</div>
+                <div className={`mt-1.5 text-[19px] font-bold tabular ${c.tone === 'green' ? 'text-emerald-600' : c.tone === 'amber' ? 'text-amber-600' : c.tone === 'red' ? 'text-red-600' : 'text-ink-900 dark:text-white'}`}>{c.value}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="card p-4 mt-4 flex flex-wrap items-center gap-3">
+            <Badge tone={t.booksTotal - t.gstr2bTotal === 0 ? 'green' : 'amber'}>
+              Total taxable value difference: {fmtRupees(t.booksTotal - t.gstr2bTotal)}
+            </Badge>
+            <span className="text-[12px] text-ink-500">
+              Period: {result.period} • Client: {client?.name}
+            </span>
+            <span className="text-[11px] text-ink-400 ml-auto max-w-md">
+              Differences reflect a comparison of records only — not a determination of tax loss or input tax credit eligibility.
+            </span>
+          </div>
+
+          <div className="card p-4 mt-4">
+            <h3 className="text-[13px] font-semibold text-ink-900 dark:text-white">AI Workspace Summary <span className="font-normal text-ink-400">(rule-based demo summary)</span></h3>
+            <p className="mt-1.5 text-[13px] text-ink-600 dark:text-ink-300 whitespace-pre-line leading-relaxed">{summary}</p>
+          </div>
+
+          <div className="card mt-4 overflow-x-auto">
+            <table className="w-full min-w-[860px]">
+              <thead className="border-b border-ink-200 dark:border-navy-600">
+                <tr>
+                  <th className="th">Invoice</th><th className="th">Supplier</th>
+                  <th className="th text-right">Books Value</th><th className="th text-right">GSTR-2B Value</th>
+                  <th className="th text-right">Difference</th><th className="th">Status</th>
+                  <th className="th">Review state</th><th className="th" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ink-100 dark:divide-navy-700">
+                {exceptions.map(r => {
+                  const state = s.gstExceptionStatus[r.id];
+                  return (
+                    <tr key={r.id} className="row-hover cursor-pointer" onClick={() => { setSelected(r); setReviewerNote(''); }}>
+                      <td className="td font-semibold tabular text-ink-900 dark:text-white">{r.invoiceId}</td>
+                      <td className="td text-ink-600 dark:text-ink-300">{r.supplier}</td>
+                      <td className="td tabular text-right">{r.booksValue !== null ? fmtRupees(r.booksValue) : '—'}</td>
+                      <td className="td tabular text-right">{r.gstr2bValue !== null ? fmtRupees(r.gstr2bValue) : 'Missing'}</td>
+                      <td className={`td tabular text-right font-semibold ${r.difference > 0 ? 'text-red-600' : r.difference < 0 ? 'text-amber-600' : 'text-ink-500'}`}>
+                        {r.difference ? `${r.difference > 0 ? '+' : ''}${fmtRupees(r.difference)}` : '—'}
+                      </td>
+                      <td className="td">
+                        <Badge tone={r.status === 'Matched' ? 'green' : r.status === 'Value Mismatch' ? 'amber' : r.status === 'Duplicate' ? 'gray' : 'red'}>{r.status}</Badge>
+                      </td>
+                      <td className="td">{state ? <Badge tone={state === 'Sent for Review' ? 'blue' : 'teal'}>{state}</Badge> : <span className="text-ink-400 text-[12px]">—</span>}</td>
+                      <td className="td text-right"><ArrowRight size={14} className="text-ink-400 inline" /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      <Drawer
+        open={!!selected} onClose={() => setSelected(null)}
+        title={selected ? `Exception — ${selected.invoiceId}` : ''}
+        subtitle={selected ? `${client?.name} • ${result?.period ?? ''}` : ''}
+        footer={
+          selected && (
+            <>
+              <button className="btn-secondary" onClick={() => { s.markException(selected.id, 'Evidence Requested'); s.logActivity('note', `Evidence requested for ${selected.invoiceId} (${client?.name}).`, s.selectedClientId); }}>Request Evidence</button>
+              <button className="btn-secondary" onClick={() => {
+                const fk = `gst:${selected.id}`;
+                if (!s.tasks.some(x => x.findingKey === fk)) {
+                  s.addTask({
+                    title: `Follow up: ${selected.invoiceId} — ${selected.status}`,
+                    clientId: s.selectedClientId,
+                    description: selected.reason,
+                    priority: 'High',
+                    findingKey: fk,
+                  });
+                  s.logActivity('task', `Follow-up task created from GST exception ${selected.invoiceId}.`, s.selectedClientId);
+                } else {
+                  s.logActivity('task', `A follow-up task for ${selected.invoiceId} already exists — no duplicate created.`, s.selectedClientId);
+                }
+              }}>Create Follow-up Task</button>
+              <button className="btn-primary" onClick={() => {
+                s.markException(selected.id, 'Sent for Review');
+                const fk = `gst:${selected.id}`;
+                if (!s.reviews.some(r => r.findingKey === fk)) {
+                  s.addReview({
+                    clientId: s.selectedClientId,
+                    finding: `GST exception: ${selected.invoiceId} — ${selected.status}`,
+                    evidence: selected.reason,
+                    recommendation: selected.recommendedAction,
+                    proposedAction: 'Verify supplier invoice and correct records if required before filing.',
+                    findingKey: fk,
+                  });
+                }
+                s.logActivity('approval', `${selected.invoiceId} sent for CA review.`, s.selectedClientId);
+              }}>Send for CA Review</button>
+              <button className="btn-secondary" onClick={() => s.markException(selected.id, 'Investigating')}>Mark as Investigating</button>
+            </>
+          )
+        }
+      >
+        {selected && (
+          <div className="space-y-4 text-[13px]">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Invoice number" value={selected.invoiceId} />
+              <Field label="Supplier" value={selected.supplier} />
+              <Field label="Supplier GSTIN" value={selected.supplierGstin || '—'} />
+              <Field label="Tax period" value={result?.period ?? ''} />
+            </div>
+
+            <div className="rounded-[10px] border border-ink-200 dark:border-navy-600 overflow-hidden">
+              <div className="grid grid-cols-3 text-[12px] font-semibold bg-ink-100 dark:bg-navy-700 px-3.5 py-2 text-ink-600 dark:text-ink-300">
+                <span>Source</span><span className="text-right">Row</span><span className="text-right">Taxable value</span>
+              </div>
+              <div className="grid grid-cols-3 px-3.5 py-2.5 tabular">
+                <span className="text-ink-900 dark:text-white">{selected.sourceBooks ?? '—'}</span>
+                <span className="text-right text-ink-500">{selected.sourceRowBooks ?? '—'}</span>
+                <span className="text-right font-semibold text-ink-900 dark:text-white">{selected.booksValue !== null ? fmtRupees(selected.booksValue) : 'Missing'}</span>
+              </div>
+              <div className="grid grid-cols-3 px-3.5 py-2.5 tabular border-t border-ink-100 dark:border-navy-700">
+                <span className="text-ink-900 dark:text-white">{selected.source2b ?? '—'}</span>
+                <span className="text-right text-ink-500">{selected.sourceRow2b ?? '—'}</span>
+                <span className="text-right font-semibold text-ink-900 dark:text-white">{selected.gstr2bValue !== null ? fmtRupees(selected.gstr2bValue) : 'Missing'}</span>
+              </div>
+              <div className="grid grid-cols-3 px-3.5 py-2.5 tabular border-t border-ink-200 dark:border-navy-600 bg-ink-100/60 dark:bg-navy-700/50">
+                <span className="font-semibold text-ink-900 dark:text-white">Difference</span>
+                <span />
+                <span className={`text-right font-bold ${selected.difference === 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                  {selected.difference !== 0 ? fmtRupees(selected.difference) : 'Nil'}
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <div className="label">Reason flagged</div>
+              <div className="rounded-[10px] bg-amber-50 border border-amber-200 text-amber-800 px-3.5 py-2.5 text-[12.5px]">{selected.reason}</div>
+            </div>
+            <div>
+              <div className="label">Recommended next action</div>
+              <div className="rounded-[10px] bg-blue-50 border border-blue-200 text-blue-800 px-3.5 py-2.5 text-[12.5px]">{selected.recommendedAction}</div>
+            </div>
+            <div>
+              <label className="label">Reviewer notes</label>
+              <textarea className="input !h-20" placeholder="Add notes for the review file…" value={reviewerNote} onChange={e => setReviewerNote(e.target.value)} />
+              {reviewerNote && <button className="btn-secondary !h-8 !text-[12px] mt-2" onClick={() => { s.logActivity('note', `Reviewer note on ${selected.invoiceId}: ${reviewerNote}`, s.selectedClientId); setReviewerNote(''); }}>Save note to activity log</button>}
+            </div>
+          </div>
+        )}
+      </Drawer>
+    </div>
+  );
+}
+
+function Field({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[10px] border border-ink-200 dark:border-navy-600 px-3 py-2">
+      <div className="text-[10.5px] font-semibold uppercase tracking-wide text-ink-500">{label}</div>
+      <div className="text-[13px] font-medium text-ink-900 dark:text-white mt-0.5">{value}</div>
+    </div>
+  );
+}
+
+function checkColumns(rows: Record<string, string>[]) {
+  const { records, parseErrors } = parseReconCsv(rows);
+  return { records, parseErrors: parseErrors.join(' ') };
+}
