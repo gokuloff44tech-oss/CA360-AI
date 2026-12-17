@@ -67,6 +67,10 @@ export function parseCsvText(text: string): Record<string, string>[] {
   return result.data;
 }
 
+export function exportRows(rows: (string | number)[][]) {
+  return Papa.unparse(rows, { escapeFormulae: true });
+}
+
 export function downloadCsv(filename: string, content: string) {
   const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);

@@ -1,3 +1,4 @@
+import { toBackendPeriod } from '@/lib/backendSync';
 import {
   AlertTriangle, ArrowRight, Bot, Building2, CheckCircle2, ClipboardList,
   FileText, Plus, Scale, Upload,
@@ -16,11 +17,11 @@ export default function Dashboard() {
   const client = s.clients.find(c => c.id === s.selectedClientId) ?? null;
 
   const activeClients = s.clients.filter(c => c.status !== 'Archived');
-  const scopedDocs = s.documents.filter(d => s.financialYear === '2026-27' ? true : true);
+  const scopedDocs = s.documents.filter(d => d.period === s.financialYear);
   const pendingDocs = scopedDocs.filter(d => d.status === 'Received' || d.status === 'Needs Review' || d.status === 'Processing Unavailable').length;
-  const recon = s.reconResults[draftKey(s.selectedClientId, s.financialYear)] ?? null;
-  const openExceptions = recon ? recon.rows.filter(r => r.status !== 'Matched' && r.status !== 'Invalid Record').length : 0;
-  const pendingReviews = s.reviews.filter(r => r.status === 'Pending').length + s.auditFindings.filter(f => f.reviewStatus === 'Open').length;
+  const recon = s.reconResults[draftKey(s.selectedClientId, toBackendPeriod(s.taxMonth, s.financialYear))] ?? null;
+  const openExceptions = recon ? recon.rows.filter(r => r.status !== 'Matched').length : 0;
+  const pendingReviews = s.reviews.filter(r => r.status === 'Pending').length;
   const upcomingTasks = s.tasks.filter(t => t.status !== 'Completed').length;
 
   const readiness = activeClients.map(c => {
@@ -50,7 +51,7 @@ export default function Dashboard() {
         actions.push({ priority: 'High', text: `Request invoice evidence for ${r.invoiceId} (missing in GSTR-2B)`, client: client?.name ?? '', due: 'This period', cta: 'Open', to: '/app/gst' }));
     }
     s.auditFindings.filter(f => f.reviewStatus === 'Open' && f.severity === 'High').slice(0, 2).forEach(f =>
-      actions.push({ priority: 'High', text: `Verify ${f.check.toLowerCase()} — ${f.sourceRecord}`, client: client?.name ?? 'Workspace', due: 'This week', cta: 'Open', to: '/app/audit' }));
+      actions.push({ priority: 'High', text: `Audit check • Verify ${f.check.toLowerCase()} — ${f.sourceRecord}`, client: client?.name ?? 'Workspace', due: 'This week', cta: 'Open', to: '/app/audit' }));
     scopedDocs.filter(d => d.status === 'Needs Review' || d.status === 'Processing Unavailable').slice(0, 2).forEach(d =>
       actions.push({ priority: 'Medium', text: `Review client document: ${d.fileName}`, client: s.clients.find(c => c.id === d.clientId)?.name ?? '', due: 'This week', cta: 'Open', to: '/app/documents' }));
     return actions.slice(0, 6);
@@ -66,6 +67,7 @@ export default function Dashboard() {
     const parts: string[] = [];
     if (firstMismatch) parts.push(`${t.mismatches === 1 ? 'One invoice has' : `${t.mismatches} invoices have`} a taxable value difference (first: ${firstMismatch.invoiceId}, ${fmtRupeesShort(Math.abs(firstMismatch.difference))})`);
     if (firstMissing2b) parts.push(`${t.missingIn2b === 1 ? 'one invoice is' : `${t.missingIn2b} invoices are`} missing from the supplied GSTR-2B records (first: ${firstMissing2b.invoiceId})`);
+    if (openExceptions > t.mismatches + t.missingIn2b) return `${openExceptions} GST rows require review for ${client?.name}. Inspect the reconciliation table for all categories.`;
     if (!parts.length) return `All reconciled invoices for ${client?.name} matched cleanly (${t.matched} matched).`;
     let text = t.mismatches + t.missingIn2b === 1 ? 'One invoice exception requires review' : `${t.mismatches + t.missingIn2b} invoice exceptions require review`;
     text += ` for ${client?.name}. `;
@@ -73,12 +75,12 @@ export default function Dashboard() {
     if (parts[1]) text += `, and ${parts[1]}.`;
     else text += '.';
     return text;
-  }, [recon, client, s.financialYear]);
+  }, [recon, client, s.financialYear, openExceptions]);
 
   const summaryCards = [
     { label: 'Total Clients', value: activeClients.length, icon: Building2, to: '/app/clients', tone: 'blue' },
     { label: 'Pending Documents', value: pendingDocs, icon: FileText, to: '/app/documents', tone: 'amber' },
-    { label: 'Open Discrepancies', value: openExceptions, icon: AlertTriangle, to: '/app/gst', tone: 'red' },
+    { label: 'GST exceptions', value: openExceptions, icon: AlertTriangle, to: '/app/gst', tone: 'red' },
     { label: 'Pending CA Reviews', value: pendingReviews, icon: CheckCircle2, to: '/app/reviews', tone: 'teal' },
     { label: 'Upcoming Tasks', value: upcomingTasks, icon: ClipboardList, to: '/app/tasks', tone: 'gray' },
   ] as const;
@@ -92,6 +94,7 @@ export default function Dashboard() {
         subtitle={`${dateStr} • Financial Year ${s.financialYear}`}
       />
 
+      <p className="text-sm text-ink-500">GST exceptions cover {client?.name} for {s.taxMonth} only. Open audit findings • {s.auditFindings.filter(f => f.reviewStatus === 'Open').length}</p>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
         {summaryCards.map(c => (
           <button

@@ -236,16 +236,22 @@ export function mapReconFromBackend(
       status = 'Value Mismatch';
       mismatches += 1;
     }
-    const fMatch = findingByInv.get(inv);
+    const fMatch = r.finding_id
+      ? rawFindings.find(f => f.finding_id === r.finding_id)
+      : r.finding_id === undefined ? findingByInv.get(inv) : undefined;
+    const rowsFor = (value: unknown) => Array.isArray(value) ? value.filter(n => Number.isInteger(n) && n > 0) : [];
     const booksPaise = r.books === null || r.books === undefined ? null : Math.round(Number(r.books) * 100);
     const g2bPaise = r.gstr_2b === null || r.gstr_2b === undefined ? null : Math.round(Number(r.gstr_2b) * 100);
     const diffPaise = Math.round(Number(r.difference ?? 0) * 100);
 
     return {
-      id: `${inv || 'row'}-${idx}`,
+      id: String(r.finding_id ?? `${rec.id}-${idx}`),
+      findingId: r.finding_id ? String(r.finding_id) : undefined,
+      sourceRowsBooks: rowsFor(r.books_rows),
+      sourceRows2b: rowsFor(r.gstr2b_rows),
       invoiceId: inv,
       supplier: String(r.supplier ?? ''),
-      supplierGstin: '',
+      supplierGstin: String(r.supplier_id ?? ''),
       booksValue: booksPaise,
       gstr2bValue: g2bPaise,
       difference: diffPaise,
@@ -254,8 +260,8 @@ export function mapReconFromBackend(
       recommendedAction: String(
         fMatch?.recommended_action ?? (status === 'Matched' ? 'No action required.' : 'Verify invoice and submit for CA review.'),
       ),
-      sourceBooks,
-      source2b,
+      sourceBooks: String(r.books_file ?? sourceBooks),
+      source2b: String(r.gstr2b_file ?? source2b),
     };
   });
 
@@ -329,11 +335,10 @@ export async function checkBackendHealth(): Promise<boolean> {
 }
 
 export async function fetchWorkspaceSnapshot() {
-  const [dash, clientsResp, docsResp, regResp] = await Promise.all([
+  const [dash, clientsResp, docsResp] = await Promise.all([
     apiCall<Record<string, unknown>>('/api/dashboard'),
     apiCall<{ clients?: Array<Record<string, unknown>> }>('/api/clients?include_archived=true'),
     apiCall<{ documents?: Array<Record<string, unknown>> }>('/api/documents'),
-    apiCall<{ regulations?: Array<Record<string, unknown>> }>('/api/regulations'),
   ]);
-  return { dash, clientsResp, docsResp, regResp };
+  return { dash, clientsResp, docsResp };
 }

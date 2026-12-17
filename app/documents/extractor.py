@@ -166,6 +166,7 @@ def _extract_tabular_rows(
     headers: List[str],
     data_rows: List[List[Any]],
     worksheet_name: Optional[str] = None,
+    physical_rows: Optional[List[int]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[str], List[str]]:
     seen_norm: Dict[str, int] = {}
     dup_headers: List[str] = []
@@ -195,7 +196,7 @@ def _extract_tabular_rows(
                 continue
             val = raw_vals[col_idx] if col_idx < len(raw_vals) else None
             norm_map[nh] = val.strip() if isinstance(val, str) else val
-        rows.append(_build_tabular_row(norm_map, source_row_number=row_idx, worksheet_name=worksheet_name))
+        rows.append(_build_tabular_row(norm_map, source_row_number=physical_rows[row_idx - 2] if physical_rows else row_idx, worksheet_name=worksheet_name))
 
     return rows, missing_cols, dup_headers
 
@@ -214,12 +215,13 @@ def _extract_excel_rows(content: bytes) -> Tuple[List[Dict[str, Any]], List[str]
     except Exception as exc:
         return [], [], [], "", f"Corrupt or unreadable Excel file ({type(exc).__name__})."
 
-    non_empty = [list(r) for r in all_rows if r and any(c is not None and str(c).strip() for c in r)]
+    indices = [i for i, r in enumerate(all_rows) if r and any(c is not None and str(c).strip() for c in r)]
+    non_empty = [list(all_rows[i]) for i in indices]
     if not non_empty:
         return [], ["invoice_no", "taxable_value"], [], "", "Excel worksheet contains no data rows."
 
     headers = [str(c).strip() if c is not None else "" for c in non_empty[0]]
-    rows, missing_cols, dup_headers = _extract_tabular_rows(headers, non_empty[1:], worksheet_name=sheet_name)
+    rows, missing_cols, dup_headers = _extract_tabular_rows(headers, non_empty[1:], worksheet_name=sheet_name, physical_rows=[i + 1 for i in indices[1:]])
     preview_lines = [", ".join(headers)] + [
         ", ".join("" if c is None else str(c) for c in r) for r in non_empty[1:8]
     ]
@@ -285,9 +287,15 @@ def extract_document_data(filename: str, content: bytes) -> Dict[str, Any]:
         is_tabular = True
         text = content.decode("utf-8-sig", errors="replace")
         raw_text = text
-        parsed_rows = list(csv.reader(io.StringIO(text)))
+        reader = csv.reader(io.StringIO(text, newline=""))
+        parsed_rows, starts = [], []
+        next_line = 1
+        for record in reader:
+            parsed_rows.append(record)
+            starts.append(next_line)
+            next_line = reader.line_num + 1
         if parsed_rows:
-            rows, missing_columns, duplicate_headers = _extract_tabular_rows(parsed_rows[0], parsed_rows[1:], worksheet_name="csv")
+            rows, missing_columns, duplicate_headers = _extract_tabular_rows(parsed_rows[0], parsed_rows[1:], worksheet_name="csv", physical_rows=starts[1:])
         else:
             missing_columns = ["invoice_no", "taxable_value"]
     elif fname.endswith((".xlsx", ".xlsm")):

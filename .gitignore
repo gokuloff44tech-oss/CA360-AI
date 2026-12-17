@@ -32,3 +32,5 @@ venv/
 uploads/
 generated_reports/
 
+
+.env.local

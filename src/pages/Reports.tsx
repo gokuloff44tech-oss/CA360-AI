@@ -4,12 +4,12 @@ import { Badge } from '@/components/ui';
 import { draftKey, useStore } from '@/store/useStore';
 import { fmtRupees, fmtRupeesShort } from '@/lib/recon';
 import { toBackendPeriod } from '@/lib/backendSync';
-import { apiCall, apiDownloadBlob, downloadCsv, printPage } from '@/lib/service';
+import { apiCall, apiDownloadBlob, downloadCsv, exportRows, printPage } from '@/lib/service';
 
 export default function Reports() {
   const s = useStore();
   const client = s.clients.find(c => c.id === s.selectedClientId) ?? null;
-  const recon = s.reconResults[draftKey(s.selectedClientId, s.financialYear)] ?? null;
+  const recon = s.reconResults[draftKey(s.selectedClientId, toBackendPeriod(s.taxMonth, s.financialYear))] ?? null;
   const docs = s.documents.filter(d => d.clientId === s.selectedClientId);
   const tasks = s.tasks.filter(t => t.clientId === s.selectedClientId);
 
@@ -29,7 +29,7 @@ export default function Reports() {
       ['GSTR-2B total (INR)', (t.gstr2bTotal / 100).toFixed(2)],
       ['Difference (INR)', ((t.booksTotal - t.gstr2bTotal) / 100).toFixed(2)],
     ];
-    downloadCsv(`gst_report_${client?.name ?? 'client'}.csv`, rows.map(r => r.join(',')).join('\n'));
+    downloadCsv(`gst_report_${client?.name ?? 'client'}.csv`, exportRows(rows));
   };
 
   const downloadBackendPdf = async () => {
@@ -41,7 +41,7 @@ export default function Reports() {
           client_id: s.selectedClientId,
           report_type: 'GST_RECONCILIATION',
           format: 'PDF',
-          period: toBackendPeriod('November', s.financialYear),
+          period: toBackendPeriod(s.taxMonth, s.financialYear),
         }),
       });
       if (gen?.download_url) {
@@ -56,10 +56,10 @@ export default function Reports() {
           return;
         }
       }
-    } catch {
-      // fall back to print dialog
+      throw new Error('No PDF returned.');
+    } catch (error) {
+      window.alert('Report download failed. ' + (error as Error).message);
     }
-    printPage();
   };
 
   return (

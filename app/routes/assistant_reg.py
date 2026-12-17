@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
@@ -92,7 +93,13 @@ class RegulatoryIngestRequest(BaseModel):
 
 
 def _collect_client_evidence(client_id: str, period: str) -> List[Dict[str, Any]]:
-    findings = db.list_findings(client_id=client_id, period=period)
+    recs = db.list_reconciliation_runs(client_id=client_id, period=period)
+    if not recs:
+        raise HTTPException(409, "Run reconciliation for this client and period first.")
+    latest = recs[0]
+    findings = db.list_findings(client_id=client_id, period=period, run_id=latest["id"])
+    if len(findings) > 25:
+        raise HTTPException(422, "More than 25 findings. Inspect the full reconciliation report.")
     if findings:
         return [
             {
@@ -103,13 +110,14 @@ def _collect_client_evidence(client_id: str, period: str) -> List[Dict[str, Any]
                 "gstr2b_value": f["compared_value"],
                 "difference": None
                 if f["original_value"] is None or f["compared_value"] is None
-                else f"{abs(float(f['original_value']) - float(f['compared_value'])):.2f}",
+                else f"{abs(Decimal(str(f['original_value'])) - Decimal(str(f['compared_value']))):.2f}",
                 "explanation": f["explanation"],
             }
             for f in findings[:25]
         ]
 
-    recs = db.list_reconciliation_runs(client_id=client_id, period=period)
+    if not latest["exception_count"]:
+        return []
     evidence: List[Dict[str, Any]] = []
     if recs:
         for idx, row in enumerate(recs[0].get("rows", []), start=1):
@@ -124,6 +132,8 @@ def _collect_client_evidence(client_id: str, period: str) -> List[Dict[str, Any]
                         "difference": f"{row['difference']:.2f}" if row.get("gstr_2b") is not None else None,
                     }
                 )
+    if not evidence or len(evidence) > 25:
+        raise HTTPException(409, "Use the reconciliation report for these exceptions.")
     return evidence
 
 
@@ -143,15 +153,21 @@ def assistant_chat(body: AssistantChatRequest):
         "question": body.question,
         "evidence": evidence,
     }
-    ai_resp, status = call_ai_gateway("/chat", gateway_payload)
+    ai_resp, status = call_ai_gateway("/chat", gateway_payload) if evidence else (None, "no_findings")
     if status == "live_ai" and ai_resp and str(ai_resp.get("answer") or "").strip():
-        returned_ids = [eid for eid in (ai_resp.get("evidence_ids") or []) if eid in allowed_ids]
+        returned_ids = ai_resp.get("evidence_ids")
+        if not isinstance(returned_ids, list) or any(eid not in allowed_ids for eid in returned_ids) or len(set(returned_ids)) != len(returned_ids):
+            raise HTTPException(502, "Unverified evidence references.")
+        if not returned_ids:
+            return {"answer": "Insufficient verified evidence. Request CA review.",
+                    "citations": [], "evidence_ids": [], "review_required": True, "mode": "abstained", "ai_service_used": True}
         return {
             "answer": str(ai_resp["answer"]).strip(),
             "citations": ai_resp.get("citations") or [],
-            "evidence_ids": returned_ids or allowed_ids,
+            "evidence_ids": returned_ids,
             "review_required": True,
             "mode": "live_ai",
+            "ai_service_used": True,
         }
 
     # Honest deterministic fallback strictly from client evidence (never pretends to be live AI)
@@ -186,6 +202,7 @@ def assistant_chat(body: AssistantChatRequest):
         "evidence_ids": allowed_ids,
         "review_required": True,
         "mode": "deterministic_fallback",
+        "ai_service_used": False,
         "ai_service_status": status,
     }
 
@@ -203,11 +220,16 @@ def assistant_summarize(body: AssistantSummarizeRequest):
         {"client_id": body.client_id, "period": target_period, "evidence": evidence},
     )
     if status == "live_ai" and ai_resp and str(ai_resp.get("summary") or ai_resp.get("answer") or "").strip():
+        refs = ai_resp.get("evidence_ids")
+        expected = [e["finding_id"] for e in evidence]
+        if not expected or not isinstance(refs, list) or len(refs) != len(expected) or any(ref not in refs for ref in expected):
+            raise HTTPException(502, "Incomplete or invalid evidence references.")
         return {
             "summary": str(ai_resp.get("summary") or ai_resp.get("answer")).strip(),
             "evidence_ids": [e["finding_id"] for e in evidence],
             "review_required": True,
             "mode": "live_ai",
+            "ai_service_used": True,
         }
     return {
         "summary": (
@@ -217,6 +239,7 @@ def assistant_summarize(body: AssistantSummarizeRequest):
         "evidence_ids": [e["finding_id"] for e in evidence],
         "review_required": True,
         "mode": "deterministic_fallback",
+        "ai_service_used": False,
         "ai_service_status": status,
     }
 
@@ -230,17 +253,27 @@ def assistant_followup(body: AssistantFollowupRequest):
     target_period = body.period or client["financial_period"]
     evidence = _collect_client_evidence(body.client_id, target_period)
     if body.finding_ids:
-        evidence = [e for e in evidence if e["finding_id"] in set(body.finding_ids)] or evidence
+        requested = set(body.finding_ids)
+        if not requested.issubset({e["finding_id"] for e in evidence}):
+            raise HTTPException(422, "Unknown or stale finding selection.")
+        evidence = [e for e in evidence if e["finding_id"] in requested]
+    if not evidence:
+        raise HTTPException(409, "No current findings to follow up.")
     ai_resp, status = call_ai_gateway(
         "/followup",
         {"client_id": body.client_id, "period": target_period, "evidence": evidence},
     )
     if status == "live_ai" and ai_resp and str(ai_resp.get("draft") or ai_resp.get("answer") or "").strip():
+        refs = ai_resp.get("evidence_ids")
+        expected = [e["finding_id"] for e in evidence]
+        if not expected or not isinstance(refs, list) or len(refs) != len(expected) or any(ref not in refs for ref in expected):
+            raise HTTPException(502, "Incomplete or invalid evidence references.")
         return {
             "draft": str(ai_resp.get("draft") or ai_resp.get("answer")).strip(),
             "evidence_ids": [e["finding_id"] for e in evidence],
             "review_required": True,
             "mode": "live_ai",
+            "ai_service_used": True,
         }
     items_desc = ", ".join(e["invoice_id"] or e["finding_id"] for e in evidence[:5]) or "pending checklist documents"
     return {
@@ -251,6 +284,7 @@ def assistant_followup(body: AssistantFollowupRequest):
         "evidence_ids": [e["finding_id"] for e in evidence],
         "review_required": True,
         "mode": "deterministic_fallback",
+        "ai_service_used": False,
         "ai_service_status": status,
     }
 

@@ -39,7 +39,17 @@ interface SpeechRecognitionLike {
 export default function Assistant() {
   const s = useStore();
   const nav = useNavigate();
-  const [activeId, setActiveId] = useState(s.conversations[0]?.id ?? '');
+  const period = toBackendPeriod(s.taxMonth, s.financialYear);
+  const conversations = s.conversations.filter(c => c.clientId === s.selectedClientId && c.period === period);
+  const [chosen, setActiveId] = useState('');
+  const activeId = conversations.find(c => c.id === chosen)?.id ?? conversations[0]?.id;
+  useEffect(() => {
+    const current = useStore.getState();
+    if (!current.conversations.some(c => c.clientId === current.selectedClientId && c.period === period)) {
+      setActiveId(current.addConversation());
+    }
+    setInput('');
+  }, [s.selectedClientId, period]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -52,8 +62,8 @@ export default function Assistant() {
   const recogRef = useRef<SpeechRecognitionLike | null>(null);
 
   const client = s.clients.find(c => c.id === s.selectedClientId) ?? null;
-  const conv = s.conversations.find(c => c.id === activeId);
-  const recon = s.reconResults[draftKey(s.selectedClientId, s.financialYear)] ?? null;
+  const conv = conversations.find(c => c.id === activeId);
+  const recon = s.reconResults[draftKey(s.selectedClientId, toBackendPeriod(s.taxMonth, s.financialYear))] ?? null;
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
@@ -71,41 +81,23 @@ export default function Assistant() {
       title: conv.messages.length === 0 ? q.slice(0, 48) : conv.title,
       mode,
       clientId: s.selectedClientId,
-      period: s.financialYear,
+      period,
     });
     setInput('');
     setBusy(true);
 
+    const showNotice = (text: string) => {
+      const messages = useStore.getState().conversations.find(c => c.id === conv.id)?.messages ?? [];
+      s.updateConversation(conv.id, { messages: [...messages, {
+        id: 'notice' + Date.now(), role: 'assistant', text, at: new Date().toISOString(), source: 'Workspace'
+      }] });
+      setBusy(false);
+    };
+    if (mode === 'Regulatory Research') {
+      return showNotice('No verified regulatory feed is connected. Open Regulatory Updates and use the official source directory for professional review.');
+    }
     if (s.backendOnline) {
       try {
-        if (mode === 'Regulatory Research') {
-          const qa = await apiCall<{
-            answer?: string;
-            abstained?: boolean;
-            citations?: Array<{ provision?: string; document_type?: string }>;
-          }>('/api/qa', {
-            method: 'POST',
-            body: JSON.stringify({
-              question: q,
-              tax_year: `TY ${s.financialYear}`,
-              client_id: s.selectedClientId,
-            }),
-          });
-          if (qa?.answer) {
-            const citLabel = qa.citations?.[0]?.document_type || 'Regulatory Corpus';
-            const reply: ChatMessage = {
-              id: `m${Date.now()}r`,
-              role: 'assistant',
-              text: qa.answer,
-              at: new Date().toISOString(),
-              source: `Backend Q&A • ${citLabel}`,
-            };
-            const c2 = useStore.getState().conversations.find(c => c.id === conv.id);
-            s.updateConversation(conv.id, { messages: [...(c2?.messages ?? []), reply] });
-            setBusy(false);
-            return;
-          }
-        } else {
           const chat = await apiCall<{
             answer?: string;
             evidence_ids?: string[];
@@ -114,7 +106,7 @@ export default function Assistant() {
             method: 'POST',
             body: JSON.stringify({
               client_id: s.selectedClientId,
-              period: toBackendPeriod('November', s.financialYear),
+              period: toBackendPeriod(s.taxMonth, s.financialYear),
               question: q,
             }),
           });
@@ -125,16 +117,16 @@ export default function Assistant() {
               text: chat.answer,
               at: new Date().toISOString(),
               evidence: (chat.evidence_ids ?? []).map(eid => ({ label: `Finding ${eid}`, kind: 'gst' as const, refId: eid })),
-              source: chat.mode === 'live_ai' ? 'Live AI Microservice (FastAPI Gateway)' : 'Backend Evidence Fallback (FastAPI)',
+              source: chat.mode === 'abstained' ? 'AI abstained • CA review required' : chat.mode === 'live_ai' ? 'Live AI Microservice (FastAPI Gateway)' : 'Backend Evidence Fallback (FastAPI)',
             };
             const c2 = useStore.getState().conversations.find(c => c.id === conv.id);
             s.updateConversation(conv.id, { messages: [...(c2?.messages ?? []), reply] });
             setBusy(false);
             return;
           }
-        }
-      } catch {
-        // fallback cleanly to local deterministic helper
+        return showNotice('No answer returned. Check the current reconciliation report.');
+      } catch (error) {
+        return showNotice(error instanceof Error ? error.message : 'Unable to reach the assistant.');
       }
     }
 
@@ -202,19 +194,19 @@ export default function Assistant() {
           <Plus size={15} /> New conversation
         </button>
         <div className="card p-2 max-h-56 lg:max-h-72 overflow-y-auto">
-          {s.conversations.map(c => (
+          {conversations.map(c => (
             <button
               key={c.id}
               onClick={() => setActiveId(c.id)}
               className={`w-full text-left rounded-lg px-3 py-2 text-[12.5px] group flex items-center gap-2 ${c.id === activeId ? 'bg-primary-50 dark:bg-navy-700 text-primary-700 dark:text-white font-semibold' : 'text-ink-600 dark:text-ink-300 hover:bg-ink-100 dark:hover:bg-navy-700'}`}
             >
               <span className="truncate flex-1">{c.title}</span>
-              {s.conversations.length > 1 && (
+              {conversations.length > 1 && (
                 <span
                   role="button"
                   tabIndex={0}
                   className="opacity-0 group-hover:opacity-100 text-ink-400 hover:text-red-500"
-                  onClick={e => { e.stopPropagation(); s.deleteConversation(c.id); if (activeId === c.id) setActiveId(s.conversations.find(x => x.id !== c.id)?.id ?? ''); }}
+                  onClick={e => { e.stopPropagation(); s.deleteConversation(c.id); if (activeId === c.id) setActiveId(conversations.find(x => x.id !== c.id)?.id ?? ''); }}
                 >
                   <Trash2 size={13} />
                 </span>
@@ -236,7 +228,7 @@ export default function Assistant() {
             </select>
           </div>
           <div>
-            <label className="label">Financial period</label>
+            <label className="label">Financial period • {s.taxMonth}</label>
             <select className="input" value={s.financialYear} onChange={e => s.setYear(e.target.value)}>
               <option value="2026-27">FY 2026–27</option>
               <option value="2025-26">FY 2025–26</option>
@@ -245,7 +237,7 @@ export default function Assistant() {
         </div>
         <p className="text-[11px] text-ink-400 px-1 flex items-start gap-1.5">
           <Info size={12} className="shrink-0 mt-0.5" />
-          Responses are rule-based demo answers generated from local workspace data — not a live AI model.
+          {s.backendOnline ? 'Check each response source. CA review required.' : 'Offline demo • rule-based responses from local data.'}
         </p>
       </aside>
 

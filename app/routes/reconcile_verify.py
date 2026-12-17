@@ -181,6 +181,11 @@ async def run_reconciliation(
         g2b_data = _validate_recon_file(gstr_2b.filename or "2b.csv", g2b_bytes, "gstr_2b")
         rec = reconcile_gst_records(pr_data["rows"], g2b_data["rows"], client_id=client_id, period=period)
 
+    if not use_demo_data and purchase_register and gstr_2b:
+        for row in rec["rows"]:
+            row["books_file"] = (purchase_register.filename or "pr.csv").replace(chr(92), "/").split("/")[-1]
+            row["gstr2b_file"] = (gstr_2b.filename or "2b.csv").replace(chr(92), "/").split("/")[-1]
+
     with db.transaction() as conn:
         client = db.get_client(client_id, conn=conn)
         rec["financial_year"] = client["financial_year"]

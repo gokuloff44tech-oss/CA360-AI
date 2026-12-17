@@ -8,6 +8,7 @@ const CATEGORIES = ['GST', 'Income Tax', 'Corporate Law', 'ICAI', 'Accounting St
 const AUTHORITIES = ['GST Portal', 'CBIC', 'Income Tax Department', 'MCA', 'ICAI'];
 
 const SOURCES = [
+  { name: 'GST Portal • IMS FAQs', url: 'https://tutorial.gst.gov.in/downloads/news/final_faqs_on_ims_22_09_2024.pdf', desc: 'Historical FAQ from September 2024. Check later updates for the selected period.' },
   { name: 'GST Portal', url: 'https://www.gst.gov.in', desc: 'Goods and Services Tax portal — returns, notices and taxpayer services.' },
   { name: 'CBIC', url: 'https://cbic-gst.gov.in', desc: 'Central Board of Indirect Taxes & Customs — circulars and notifications.' },
   { name: 'Income Tax Department', url: 'https://www.incometax.gov.in', desc: 'e-Filing portal, notifications and taxpayer information.' },

@@ -118,7 +118,15 @@ def test_monetary_precision_paise_no_float_drift():
     assert "difference" in rec_paise["rows"][0]["status"]
 
 
-def test_financial_scenarios_a_b_c_dynamic_updates():
+def test_financial_scenarios_a_b_c_dynamic_updates(monkeypatch):
+    from app.routes import assistant_reg
+    monkeypatch.setattr(assistant_reg, 'call_ai_gateway', lambda *a: (None, 'offline'))
+    def check_evidence(client, count):
+        response = client.post('/api/assistant/chat', json={
+            'client_id': 'c1', 'period': 'Nov 2026', 'question': 'Which invoices need review?'})
+        assert response.status_code == 200, response.text
+        assert len(response.json()['evidence_ids']) == count, response.text
+
     pr_csv = (
         b"invoice_no,invoice_date,supplier_gstin,supplier_name,taxable_value,period\n"
         b"INV-001,2026-11-05,33AAACV1234F1Z2,Vanguard Yarns Pvt Ltd,10000,Nov 2026\n"
@@ -158,6 +166,7 @@ def test_financial_scenarios_a_b_c_dynamic_updates():
         assert rec_a["gstr2b_total"] == 17500.0
         assert rec_a["variance"] == 5500.0
         assert rec_a["exception_count"] == 2
+        check_evidence(client, 2)
         dash_a = client.get("/api/dashboard?client_id=c1").json()
         assert dash_a["metrics"]["latest_gstr2b_total"] == 17500.0
         assert dash_a["metrics"]["latest_exceptions"] == 2
@@ -179,6 +188,7 @@ def test_financial_scenarios_a_b_c_dynamic_updates():
         assert rec_b["variance"] == 5000.0
         assert rec_b["matched_count"] == 2
         assert rec_b["exception_count"] == 1
+        check_evidence(client, 1)
         dash_b = client.get("/api/dashboard?client_id=c1").json()
         assert dash_b["metrics"]["latest_gstr2b_total"] == 18000.0
         assert dash_b["metrics"]["latest_exceptions"] == 1
@@ -201,6 +211,7 @@ def test_financial_scenarios_a_b_c_dynamic_updates():
         assert rec_c["variance"] == 0.0
         assert rec_c["matched_count"] == 3
         assert rec_c["exception_count"] == 0
+        check_evidence(client, 0)
         assert res_c.json()["queued_approval"] is None
 
         dash_c = client.get("/api/dashboard?client_id=c1").json()
@@ -422,3 +433,60 @@ def test_ai_service_failure_fallback_and_no_secret_logging(monkeypatch: pytest.M
     assert "AABCS1429B" not in combined_logs
     assert "23,000" not in combined_logs
     assert llm.is_gemini_configured() is True
+
+
+def test_unknown_reviewer_references_are_rejected(monkeypatch):
+    from app.routes import assistant_reg as gateway
+    monkeypatch.setattr(gateway, "_collect_client_evidence",
+                        lambda *_: [{"finding_id": "current"}])
+    monkeypatch.setattr(gateway, "call_ai_gateway",
+                        lambda *_: ({"answer": "Review", "evidence_ids": ["old"]}, "live_ai"))
+    with TestClient(app) as client:
+        resp = client.post("/api/assistant/chat", json={
+            "client_id": "c1", "period": "2026-11", "question": "Which invoices?"})
+        assert resp.status_code == 502
+
+
+def test_no_run_does_not_lookup_other_period():
+    with TestClient(app) as client:
+        resp = client.post("/api/assistant/chat", json={
+            "client_id": "c1", "period": "2027-01", "question": "Which invoices?"})
+        assert resp.status_code == 409
+        assert "Run reconciliation" in resp.json()["detail"]
+
+
+def test_multiline_csv_and_spreadsheet_physical_evidence():
+    csv_data = (b'Invoice ID,Supplier,Supplier GSTIN,Taxable Value\n'
+                b'INV-001,"Supplier\nA",S1,10000\n\nINV-002,B,S2,8000\n')
+    excel = _xlsx_bytes([
+        ["Invoice ID", "Supplier", "Supplier GSTIN", "Taxable Value"],
+        ["INV-001", "A", "S1", 10000], [None] * 4, ["INV-002", "B", "S2", 7500]])
+    with TestClient(app) as client:
+        response = client.post("/api/reconciliation/run",
+            data={"client_id": "c1", "period": "2026-11"},
+            files={"purchase_register": ("source.csv", csv_data), "gstr_2b": ("return.xlsx", excel)})
+        assert response.status_code == 200, response.text
+        rec = response.json()["reconciliation"]
+        row = next(r for r in rec["rows"] if r["invoice_no"] == "INV-002")
+        assert row["books_rows"] == [5] and row["gstr2b_rows"] == [4]
+        assert row["books_file"] == "source.csv" and row["gstr2b_file"] == "return.xlsx"
+        assert row["difference"] == 500
+        assert row["finding_id"] == rec["findings"][0]["finding_id"]
+        assert row in db.get_reconciliation_run(rec["id"])["rows"]
+
+
+def test_reviewer_ids_and_offline_marker(monkeypatch):
+    from app.routes import assistant_reg as gateway
+    with TestClient(app) as client:
+        rec = client.post("/api/reconciliation/run",
+            data={"client_id": "c1", "period": "2026-11", "use_demo_data": "true"}).json()["reconciliation"]
+        ids = [f["finding_id"] for f in rec["findings"]]
+        assert len(ids) == 2
+        body = {"client_id": "c1", "period": "2026-11", "question": "Which invoices?"}
+        monkeypatch.setattr(gateway, "call_ai_gateway", lambda *_: (None, "ai_unavailable"))
+        data = client.post("/api/assistant/chat", json=body).json()
+        assert data["ai_service_used"] is False and data["mode"] == "deterministic_fallback"
+        assert set(data["evidence_ids"]) == set(ids)
+        monkeypatch.setattr(gateway, "call_ai_gateway",
+            lambda *_: ({"draft": "Review", "evidence_ids": ["unknown"]}, "live_ai"))
+        assert client.post("/api/assistant/followup", json=body).status_code == 502
