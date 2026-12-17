@@ -77,7 +77,22 @@ def _call_external_ai_service(prompt: str) -> str:
     return ""
 
 
-GEMINI_MODELS = ("gemini-3.5-flash", "gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite")
+GEMINI_MODELS = ("gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-flash-latest", "gemini-3.5-flash")
+
+
+def _extract_gemini_text(payload: Dict[str, Any]) -> str:
+    """Extract non-thought text parts from a Gemini generateContent JSON payload."""
+    for cand in payload.get("candidates") or []:
+        content = cand.get("content") or {}
+        parts = [
+            str(p.get("text") or "")
+            for p in (content.get("parts") or [])
+            if isinstance(p, dict) and not p.get("thought") and p.get("text")
+        ]
+        joined = "\n".join(parts).strip()
+        if joined:
+            return joined
+    return ""
 
 
 def generate_gemini_response(prompt: str) -> Optional[str]:
@@ -85,23 +100,31 @@ def generate_gemini_response(prompt: str) -> Optional[str]:
     if not is_gemini_configured():
         return None
     key = (os.getenv("GEMINI_API_KEY") or get_settings().gemini_api_key or "").strip()
+    timeout = httpx.Timeout(12.0, connect=3.0)
     try:
-        from google import genai
-
-        client = genai.Client(api_key=key)
-        for model in GEMINI_MODELS:
-            try:
-                resp = client.models.generate_content(model=model, contents=prompt)
-                text = (getattr(resp, "text", None) or "").strip()
-                if text:
-                    return text
-            except ConnectionError:
-                raise
-            except Exception as inner_exc:
-                err_up = str(inner_exc).upper()
-                if "NOT_FOUND" in err_up or "404" in err_up or "NO LONGER AVAILABLE" in err_up:
+        with httpx.Client(timeout=timeout) as client:
+            for model in GEMINI_MODELS:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                try:
+                    resp = client.post(
+                        url,
+                        params={"key": key},
+                        json={
+                            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                            "generationConfig": {"maxOutputTokens": 900, "temperature": 0.25},
+                        },
+                    )
+                    if resp.status_code == 200:
+                        text = _extract_gemini_text(resp.json() if resp.content else {})
+                        if text:
+                            return text
+                    if resp.status_code in (400, 401, 403):
+                        logger.warning("Gemini rejected API request (HTTP %s); falling back.", resp.status_code)
+                        return None
+                    if resp.status_code in (404, 429, 500, 502, 503, 504):
+                        continue
+                except httpx.TimeoutException:
                     continue
-                raise
     except Exception as exc:
         logger.warning("Gemini call failed (%s); using deterministic fallback.", type(exc).__name__)
     return None
@@ -115,18 +138,18 @@ def test_gemini_key(api_key: str) -> Tuple[bool, str]:
     for model in GEMINI_MODELS:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            with httpx.Client(timeout=httpx.Timeout(10.0, connect=3.0)) as client:
+            with httpx.Client(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
                 resp = client.post(
                     url,
                     params={"key": cleaned},
                     json={
                         "contents": [{"role": "user", "parts": [{"text": "Reply with OK"}]}],
-                        "generationConfig": {"maxOutputTokens": 8},
+                        "generationConfig": {"maxOutputTokens": 16},
                     },
                 )
             if resp.status_code == 200:
                 return True, f"Connected to Google {model} successfully."
-            if resp.status_code == 404:
+            if resp.status_code in (404, 429, 503):
                 continue
             if resp.status_code in (400, 401, 403):
                 return False, f"Google rejected the key (HTTP {resp.status_code}). Check your Google AI Studio API key."
@@ -197,6 +220,6 @@ def generate_grounded_summary(prompt: str, fallback_text: str) -> Dict[str, str]
 
     gemini_text = generate_gemini_response(prompt)
     if gemini_text:
-        return {"text": gemini_text, "model": "gemini-3.5-flash"}
+        return {"text": gemini_text, "model": "gemini-3.1-flash-lite"}
 
     return {"text": fallback_text, "model": "deterministic-grounded-fallback"}
