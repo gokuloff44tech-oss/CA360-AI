@@ -61,10 +61,12 @@ export default function Dashboard() {
       return `No GST reconciliation has been run for ${client?.name ?? 'the selected client'} in ${s.financialYear}. Load the sample data on the GST Reconciliation page and run it to see exceptions here.`;
     }
     const t = recon.totals;
+    const firstMismatch = recon.rows.find(r => r.status === 'Value Mismatch');
+    const firstMissing2b = recon.rows.find(r => r.status === 'Missing in GSTR-2B');
     const parts: string[] = [];
-    if (t.mismatches) parts.push(`${t.mismatches === 1 ? 'One invoice has' : `${t.mismatches} invoices have`} a taxable value difference (first: ${recon.rows.find(r => r.status === 'Value Mismatch')?.invoiceId}, ${fmtRupeesShort(Math.abs(recon.rows.find(r => r.status === 'Value Mismatch')!.difference))})`);
-    if (t.missingIn2b) parts.push(`${t.missingIn2b === 1 ? 'one invoice is' : `${t.missingIn2b} invoices are`} missing from the supplied GSTR-2B records (first: ${recon.rows.find(r => r.status === 'Missing in GSTR-2B')?.invoiceId})`);
-    if (!parts.length) return `All reconciled invoices for ${client?.name} matched for this period. No exceptions require review.`;
+    if (firstMismatch) parts.push(`${t.mismatches === 1 ? 'One invoice has' : `${t.mismatches} invoices have`} a taxable value difference (first: ${firstMismatch.invoiceId}, ${fmtRupeesShort(Math.abs(firstMismatch.difference))})`);
+    if (firstMissing2b) parts.push(`${t.missingIn2b === 1 ? 'one invoice is' : `${t.missingIn2b} invoices are`} missing from the supplied GSTR-2B records (first: ${firstMissing2b.invoiceId})`);
+    if (!parts.length) return `All reconciled invoices for ${client?.name} matched cleanly (${t.matched} matched).`;
     let text = t.mismatches + t.missingIn2b === 1 ? 'One invoice exception requires review' : `${t.mismatches + t.missingIn2b} invoice exceptions require review`;
     text += ` for ${client?.name}. `;
     text += parts[0];

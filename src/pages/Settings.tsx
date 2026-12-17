@@ -2,6 +2,7 @@ import { Moon, RotateCcw, Server, ShieldCheck, Sun, Database } from 'lucide-reac
 import { useState } from 'react';
 import { PageHeader } from '@/components/AppLayout';
 import { Modal } from '@/components/ui';
+import { API_BASE } from '@/lib/service';
 import { useStore } from '@/store/useStore';
 
 export default function Settings() {
@@ -42,12 +43,19 @@ export default function Settings() {
           <h3 className="text-[14px] font-semibold text-ink-900 dark:text-white">Service mode</h3>
           <div className="mt-3 space-y-3 text-[13px] text-ink-600 dark:text-ink-300">
             <p className="flex items-start gap-2.5">
-              <Server size={16} className="text-primary-500 mt-0.5 shrink-0" />
-              <span><strong className="text-ink-900 dark:text-white">Demo mode (active).</strong> All reconciliation, verification and assistant answers are computed locally from synthetic data. No network calls are made.</span>
+              <Server size={16} className={`${s.backendOnline ? 'text-emerald-600' : 'text-primary-500'} mt-0.5 shrink-0`} />
+              <span>
+                <strong className="text-ink-900 dark:text-white">
+                  {s.backendOnline ? 'FastAPI Backend Connected (Live API Mode).' : 'Demo mode fallback active.'}
+                </strong>{' '}
+                {s.backendOnline
+                  ? `Connected to ${API_BASE || 'same-origin /api proxy'}. Client changes, uploads, reconciliations, tasks, reviews and reports persist to SQLite.`
+                  : 'Backend is unreachable or VITE_DEMO_MODE=true; actions run locally from synthetic demo data.'}
+              </span>
             </p>
             <p className="flex items-start gap-2.5">
               <Database size={16} className="text-ink-400 mt-0.5 shrink-0" />
-              <span><strong className="text-ink-900 dark:text-white">API mode (prepared).</strong> Set <code className="text-[11.5px] bg-ink-100 dark:bg-navy-700 px-1 rounded">VITE_API_BASE_URL</code> and <code className="text-[11.5px] bg-ink-100 dark:bg-navy-700 px-1 rounded">VITE_DEMO_MODE=false</code> to route the service layer at a Python FastAPI / Supabase backend. No API keys are stored in the frontend.</span>
+              <span><strong className="text-ink-900 dark:text-white">API Configuration.</strong> Endpoint base: <code className="text-[11.5px] bg-ink-100 dark:bg-navy-700 px-1 rounded">{API_BASE || '/api (proxy)'}</code>. No API keys are stored in the frontend.</span>
             </p>
           </div>
         </div>

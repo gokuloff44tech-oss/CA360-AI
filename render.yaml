@@ -11,14 +11,25 @@ services:
         value: 3.12.10
       - key: CA360_DEMO_MODE
         value: "true"
-      - key: CORS_ORIGINS
-        sync: false
+      - key: FRONTEND_URL
+        fromService:
+          type: web
+          name: ca360-ai-frontend
+          property: host
 
   - type: web
     name: ca360-ai-frontend
     runtime: static
     buildCommand: npm ci && npm run build
     staticPublishPath: ./dist
+    envVars:
+      - key: VITE_DEMO_MODE
+        value: "false"
+      - key: VITE_API_BASE_URL
+        fromService:
+          type: web
+          name: ca360-ai-backend
+          property: host
     routes:
       - type: rewrite
         source: /*

@@ -201,3 +201,20 @@ export const TAX_PERIODS = [
   'April', 'May', 'June', 'July', 'August', 'September',
   'October', 'November', 'December', 'January', 'February', 'March',
 ];
+
+export interface RegulatoryRecord {
+  id: string;
+  source: string;
+  issuingAuthority: string;
+  documentType: string;
+  title: string;
+  referenceNumber: string;
+  taxYear: string;
+  publicationDate: string;
+  effectiveDate: string;
+  verificationStatus: string;
+  url: string;
+  provision: string;
+  passage: string;
+  caveat?: string;
+}

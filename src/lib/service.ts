@@ -1,18 +1,58 @@
 import Papa from 'papaparse';
 
-export const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
-export const DEMO_MODE = (import.meta.env.VITE_DEMO_MODE as string | undefined) !== 'false';
+const rawApiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '').trim().replace(/\/+$/, '');
+export const API_BASE =
+  rawApiBase && !rawApiBase.startsWith('http://') && !rawApiBase.startsWith('https://') && !rawApiBase.startsWith('/')
+    ? `https://${rawApiBase}`
+    : rawApiBase;
 
-export const isDemoMode = () => DEMO_MODE || !API_BASE;
+export const DEMO_MODE = (import.meta.env.VITE_DEMO_MODE as string | undefined) === 'true';
+
+export const isDemoMode = () => DEMO_MODE;
 
 export async function apiCall<T>(path: string, init?: RequestInit): Promise<T | null> {
   if (isDemoMode()) return null;
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
   });
-  if (!res.ok) throw new Error(`API error ${res.status}`);
+  if (!res.ok) {
+    let detail = `API error ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // keep HTTP status message
+    }
+    throw new Error(detail);
+  }
   return res.json() as Promise<T>;
+}
+
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T | null> {
+  if (isDemoMode()) return null;
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    body: formData,
+  });
+  if (!res.ok) {
+    let detail = `Upload error ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // keep HTTP status message
+    }
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function apiDownloadBlob(path: string): Promise<Blob | null> {
+  if (isDemoMode()) return null;
+  const res = await fetch(`${API_BASE}${path}`);
+  if (!res.ok) throw new Error(`Download error ${res.status}`);
+  return res.blob();
 }
 
 export function parseCsvText(text: string): Record<string, string>[] {

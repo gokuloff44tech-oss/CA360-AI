@@ -56,13 +56,22 @@ def get_database_url() -> str:
     return (os.getenv("DATABASE_URL") or "").strip()
 
 
+def _normalize_origin(origin: str) -> str:
+    cleaned = origin.strip().rstrip("/")
+    if not cleaned:
+        return ""
+    if cleaned == "*" or cleaned.startswith("http://") or cleaned.startswith("https://"):
+        return cleaned
+    return f"https://{cleaned}"
+
+
 def get_cors_origins() -> List[str]:
     """Return explicit CORS origin list combining FRONTEND_URL and CORS_ORIGINS."""
     s = get_settings()
     if s.cors_origins:
-        return [o.strip() for o in s.cors_origins.split(",") if o.strip()]
+        return [_normalize_origin(o) for o in s.cors_origins.split(",") if o.strip()]
     defaults = [
-        s.frontend_url,
+        _normalize_origin(s.frontend_url),
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:4173",

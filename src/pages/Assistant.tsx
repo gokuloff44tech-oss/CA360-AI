@@ -8,6 +8,8 @@ import { Badge } from '@/components/ui';
 import { draftKey, useStore } from '@/store/useStore';
 import { answerQuestion } from '@/lib/recon';
 import { engagementChecklist } from '@/data/seed';
+import { toBackendPeriod } from '@/lib/backendSync';
+import { apiCall } from '@/lib/service';
 import type { ChatMessage, Conversation } from '@/types';
 
 const MODES: Conversation['mode'][] = ['Client Records', 'Regulatory Research', 'Document Analysis', 'General CA Assistance'];
@@ -60,7 +62,7 @@ export default function Assistant() {
   const speechSupported = useMemo(() =>
     typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window), []);
 
-  const send = (text: string) => {
+  const send = async (text: string) => {
     const q = text.trim();
     if (!q || busy || !conv) return;
     const userMsg: ChatMessage = { id: `m${Date.now()}`, role: 'user', text: q, at: new Date().toISOString() };
@@ -73,6 +75,69 @@ export default function Assistant() {
     });
     setInput('');
     setBusy(true);
+
+    if (s.backendOnline) {
+      try {
+        if (mode === 'Regulatory Research') {
+          const qa = await apiCall<{
+            answer?: string;
+            abstained?: boolean;
+            citations?: Array<{ provision?: string; document_type?: string }>;
+          }>('/api/qa', {
+            method: 'POST',
+            body: JSON.stringify({
+              question: q,
+              tax_year: `TY ${s.financialYear}`,
+              client_id: s.selectedClientId,
+            }),
+          });
+          if (qa?.answer) {
+            const citLabel = qa.citations?.[0]?.document_type || 'Regulatory Corpus';
+            const reply: ChatMessage = {
+              id: `m${Date.now()}r`,
+              role: 'assistant',
+              text: qa.answer,
+              at: new Date().toISOString(),
+              source: `Backend Q&A • ${citLabel}`,
+            };
+            const c2 = useStore.getState().conversations.find(c => c.id === conv.id);
+            s.updateConversation(conv.id, { messages: [...(c2?.messages ?? []), reply] });
+            setBusy(false);
+            return;
+          }
+        } else {
+          const chat = await apiCall<{
+            answer?: string;
+            evidence_ids?: string[];
+            mode?: string;
+          }>('/api/assistant/chat', {
+            method: 'POST',
+            body: JSON.stringify({
+              client_id: s.selectedClientId,
+              period: toBackendPeriod('November', s.financialYear),
+              question: q,
+            }),
+          });
+          if (chat?.answer) {
+            const reply: ChatMessage = {
+              id: `m${Date.now()}r`,
+              role: 'assistant',
+              text: chat.answer,
+              at: new Date().toISOString(),
+              evidence: (chat.evidence_ids ?? []).map(eid => ({ label: `Finding ${eid}`, kind: 'gst' as const, refId: eid })),
+              source: chat.mode === 'live_ai' ? 'Live AI Microservice (FastAPI Gateway)' : 'Backend Evidence Fallback (FastAPI)',
+            };
+            const c2 = useStore.getState().conversations.find(c => c.id === conv.id);
+            s.updateConversation(conv.id, { messages: [...(c2?.messages ?? []), reply] });
+            setBusy(false);
+            return;
+          }
+        }
+      } catch {
+        // fallback cleanly to local deterministic helper
+      }
+    }
+
     setTimeout(() => {
       const { text: answer, evidence, source } = answerQuestion(q, {
         client,
@@ -89,7 +154,7 @@ export default function Assistant() {
       const c2 = useStore.getState().conversations.find(c => c.id === conv.id);
       s.updateConversation(conv.id, { messages: [...(c2?.messages ?? []), reply] });
       setBusy(false);
-    }, 650);
+    }, 350);
   };
 
   const toggleMic = () => {

@@ -2,6 +2,7 @@ import { CheckCircle2, Clock, FileQuestion, RotateCcw, XCircle } from 'lucide-re
 import { useState } from 'react';
 import { PageHeader } from '@/components/AppLayout';
 import { Badge, EmptyState } from '@/components/ui';
+import { apiCall } from '@/lib/service';
 import { useStore } from '@/store/useStore';
 import type { ReviewItem } from '@/types';
 
@@ -12,10 +13,49 @@ const STATUS_TONE: Record<ReviewItem['status'], 'amber' | 'green' | 'red' | 'blu
 export default function ReviewQueue() {
   const s = useStore();
   const [comment, setComment] = useState<Record<string, string>>({});
+  const [errMsg, setErrMsg] = useState('');
 
-  const act = (r: ReviewItem, status: ReviewItem['status']) => {
-    if (status === 'Approved' && !(comment[r.id] ?? r.reviewerComment).trim()) return;
-    s.updateReview(r.id, { status, reviewerComment: comment[r.id] || r.reviewerComment });
+  const act = async (r: ReviewItem, status: ReviewItem['status']) => {
+    const note = (comment[r.id] ?? r.reviewerComment).trim();
+    if (status === 'Rejected' && s.backendOnline && !note) {
+      setErrMsg('A reviewer comment is required when rejecting a review item.');
+      return;
+    }
+    if (status === 'Approved' && !s.backendOnline && !note) {
+      setErrMsg('Please add a brief reviewer comment before approving.');
+      return;
+    }
+    setErrMsg('');
+    if (s.backendOnline) {
+      try {
+        if (r.id.startsWith('ap-')) {
+          const decision = status === 'Approved' ? 'approved' : status === 'More Evidence Requested' ? 'request_evidence' : 'rejected';
+          await apiCall(`/api/approvals/${encodeURIComponent(r.id)}`, {
+            method: 'POST',
+            body: JSON.stringify({ decision, edited_content: note || undefined, reviewer: 'Partner CA' }),
+          });
+        } else {
+          const action =
+            status === 'Approved'
+              ? 'APPROVE_DRAFT'
+              : status === 'Rejected'
+                ? 'REJECT'
+                : status === 'More Evidence Requested'
+                  ? 'REQUEST_MORE_EVIDENCE'
+                  : 'RETURN_FOR_CORRECTION';
+          await apiCall(`/api/reviews/${encodeURIComponent(r.id)}/decision`, {
+            method: 'POST',
+            body: JSON.stringify({ action, reviewer: 'Partner CA', comment: note }),
+          });
+        }
+        await s.syncWorkspace();
+        return;
+      } catch (err) {
+        setErrMsg((err as Error).message);
+        return;
+      }
+    }
+    s.updateReview(r.id, { status, reviewerComment: note });
     s.logActivity('approval', `Review "${r.finding}" — ${status}.`, r.clientId);
     if (r.findingKey?.startsWith('audit:')) {
       const f = s.auditFindings.find(x => x.id === r.findingKey!.slice(6));
@@ -29,6 +69,11 @@ export default function ReviewQueue() {
         title="Review Queue"
         subtitle="Human-in-the-loop review. Findings and AI-prepared drafts remain drafts until a Chartered Accountant approves them."
       />
+      {errMsg && (
+        <div className="mb-3 rounded-[10px] border border-red-200 bg-red-50 px-3.5 py-2 text-[12.5px] text-red-700">
+          {errMsg}
+        </div>
+      )}
 
       {s.reviews.length === 0 ? (
         <div className="card">

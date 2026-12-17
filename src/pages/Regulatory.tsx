@@ -1,8 +1,8 @@
 import { ExternalLink, Info, Landmark, ScrollText } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { PageHeader } from '@/components/AppLayout';
-import { Badge, EmptyState } from '@/components/ui';
-import { Modal } from '@/components/ui';
+import { Badge, EmptyState, Modal } from '@/components/ui';
+import { useStore } from '@/store/useStore';
 
 const CATEGORIES = ['GST', 'Income Tax', 'Corporate Law', 'ICAI', 'Accounting Standards', 'Auditing Standards'];
 const AUTHORITIES = ['GST Portal', 'CBIC', 'Income Tax Department', 'MCA', 'ICAI'];
@@ -16,16 +16,25 @@ const SOURCES = [
 ];
 
 export default function Regulatory() {
+  const s = useStore();
   const [category, setCategory] = useState('All');
   const [authority, setAuthority] = useState('All');
   const [dirOpen, setDirOpen] = useState(false);
 
-  // No synthetic regulatory records by design: fabricating notifications, rates or
-  // deadlines would be unsafe for a compliance product. Verified records arrive
-  // from the backend evidence pipeline.
-  const records: never[] = [];
+  const records = s.regulations;
 
-  const filtered = useMemo(() => records, [records]);
+  const filtered = useMemo(() => {
+    return records.filter(r => {
+      const authOk =
+        authority === 'All' ||
+        r.issuingAuthority.toLowerCase().includes(authority.toLowerCase()) ||
+        r.source.toLowerCase().includes(authority.toLowerCase());
+      const catOk =
+        category === 'All' ||
+        `${r.title} ${r.provision} ${r.documentType}`.toLowerCase().includes(category.toLowerCase());
+      return authOk && catOk;
+    });
+  }, [records, authority, category]);
 
   return (
     <div className="animate-fade-in">
@@ -53,14 +62,37 @@ export default function Regulatory() {
         <input type="date" className="input !w-auto" aria-label="Effective date to" />
       </div>
 
-      <div className="card mt-4">
-        <EmptyState
-          icon={<ScrollText size={24} />}
-          title="Connect a verified regulatory source to retrieve current updates."
-          body="CA360 does not generate or guess government notifications, circulars, tax rates, legal provisions or deadlines. Once the backend research pipeline is connected, each record will carry its notification number, publication and effective dates, official source link and verification status."
-          action={<button className="btn-primary" onClick={() => setDirOpen(true)}><ExternalLink size={15} /> Browse official sources</button>}
-        />
-      </div>
+      {filtered.length === 0 ? (
+        <div className="card mt-4">
+          <EmptyState
+            icon={<ScrollText size={24} />}
+            title="Connect a verified regulatory source to retrieve current updates."
+            body="CA360 does not generate or guess government notifications, circulars, tax rates, legal provisions or deadlines. Once the backend research pipeline is connected, each record will carry its notification number, publication and effective dates, official source link and verification status."
+            action={<button className="btn-primary" onClick={() => setDirOpen(true)}><ExternalLink size={15} /> Browse official sources</button>}
+          />
+        </div>
+      ) : (
+        <div className="mt-4 space-y-3">
+          {filtered.map(r => (
+            <div key={r.id} className="card p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone="green">{r.verificationStatus}</Badge>
+                <Badge tone="blue">{r.issuingAuthority}</Badge>
+                <span className="text-[12px] font-semibold text-ink-700 dark:text-ink-200">{r.referenceNumber}</span>
+                <span className="ml-auto text-[11.5px] text-ink-500">Effective: {r.effectiveDate || 'Active'}</span>
+              </div>
+              <h3 className="mt-2 text-[14.5px] font-semibold text-ink-900 dark:text-white">{r.title}</h3>
+              <p className="mt-1 text-[12.5px] text-ink-600 dark:text-ink-300">{r.passage}</p>
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-ink-500">
+                <span>Provision: {r.provision} • Published: {r.publicationDate || '—'}</span>
+                <a href={r.url} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline inline-flex items-center gap-1">
+                  Official Source <ExternalLink size={12} />
+                </a>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="card p-4 mt-4 flex items-start gap-3">
         <Info size={16} className="text-primary-500 shrink-0 mt-0.5" />

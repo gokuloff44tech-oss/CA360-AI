@@ -5,6 +5,8 @@ import { Badge, EmptyState } from '@/components/ui';
 import { auditDataset, auditDatasetRupees } from '@/data/seed';
 import { runAuditChecks } from '@/lib/recon';
 import { useStore } from '@/store/useStore';
+import { mapAuditFindingFromBackend, toBackendPeriod } from '@/lib/backendSync';
+import { apiCall } from '@/lib/service';
 import type { AuditFinding } from '@/types';
 
 export default function Audit() {
@@ -16,7 +18,23 @@ export default function Audit() {
 
   const run = async () => {
     setRunning(true);
-    await new Promise(r => setTimeout(r, 900));
+    if (s.backendOnline) {
+      try {
+        const res = await apiCall<{ findings?: Array<Record<string, unknown>> }>('/api/verify', {
+          method: 'POST',
+          body: JSON.stringify({ client_id: s.selectedClientId, period: toBackendPeriod('November', s.financialYear) }),
+        });
+        if (res?.findings && res.findings.length > 0) {
+          s.setAuditFindings(res.findings.map(mapAuditFindingFromBackend), true);
+          await s.syncWorkspace();
+          setRunning(false);
+          return;
+        }
+      } catch {
+        // fall through to deterministic local checks if verification endpoint has no uploaded docs
+      }
+    }
+    await new Promise(r => setTimeout(r, 450));
     s.runAudit();
     setRunning(false);
   };

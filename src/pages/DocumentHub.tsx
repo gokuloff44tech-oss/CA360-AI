@@ -7,7 +7,8 @@ import { PageHeader } from '@/components/AppLayout';
 import { Badge, EmptyState, Modal } from '@/components/ui';
 import { DOC_CATEGORIES, type DocCategory } from '@/types';
 import { acceptanceStub, engagementChecklist } from '@/data/seed';
-import { hashFile, nowISO, parseCsvText, validateFile } from '@/lib/service';
+import { CATEGORY_TO_BACKEND, mapDocFromBackend, toBackendPeriod } from '@/lib/backendSync';
+import { apiCall, apiUpload, hashFile, nowISO, parseCsvText, validateFile } from '@/lib/service';
 import { useStore } from '@/store/useStore';
 
 interface StageFile {
@@ -59,10 +60,47 @@ export default function DocumentHub() {
     const valid = staged.filter(st => !st.error);
     if (!valid.length) return;
     setUploading(true);
-    setUploadPct(0);
-    // Simulated progress then commit records.
+    setUploadPct(15);
+
+    if (s.backendOnline) {
+      try {
+        const backendPeriod = toBackendPeriod('November', s.financialYear);
+        const backendCategory = CATEGORY_TO_BACKEND[category];
+        for (let i = 0; i < valid.length; i += 1) {
+          const st = valid[i];
+          const form = new FormData();
+          form.append('client_id', s.selectedClientId);
+          form.append('period', backendPeriod);
+          form.append('financial_year', s.financialYear);
+          form.append('document_category', backendCategory);
+          form.append('file', st.file, st.file.name);
+          const resp = await apiUpload<{ document?: Record<string, unknown>; canonical_status?: string; flags?: Array<{ message?: string }> }>(
+            '/api/documents/upload',
+            form,
+          );
+          if (resp?.document) {
+            const mapped = mapDocFromBackend(
+              { ...resp.document, canonical_status: resp.canonical_status, flags: resp.flags },
+              s.financialYear,
+            );
+            if (!s.documents.some(d => d.id === mapped.id)) {
+              s.addDocument(mapped);
+            }
+          }
+          setUploadPct(Math.round(((i + 1) / valid.length) * 100));
+        }
+        await s.syncWorkspace();
+        setUploading(false);
+        setUploadPct(0);
+        setStaged([]);
+        return;
+      } catch (err) {
+        s.logActivity('upload', `Backend upload failed (${(err as Error).message}); stored locally in fallback mode.`, s.selectedClientId);
+      }
+    }
+
     await new Promise<void>(resolve => {
-      let pct = 0;
+      let pct = 20;
       const t = setInterval(() => {
         pct = Math.min(100, pct + 20);
         setUploadPct(pct);
@@ -120,11 +158,22 @@ export default function DocumentHub() {
     s.logActivity('upload', 'Sample document set loaded for demonstration.', s.selectedClientId);
   };
 
-  const openFollowUp = () => {
-    setDraft(
-      `Subject: Pending documents — ${client?.name ?? 'Client'} (FY ${s.financialYear})\n\nDear ${client?.name ?? 'Client'},\n\nTo proceed with the compliance work for FY ${s.financialYear}, we request the following document(s):\n\n${missing.length ? missing.map(m => `  • ${m}`).join('\n') : '  • (none — checklist complete)'}\n\nKindly share them at your earliest convenience so we can complete verification within the agreed timeline.\n\nRegards,\nEngagement team — ${client?.staff ?? 'CA360 AI'}\n\n[Draft generated from the demo document checklist. This draft has not been sent to anyone.]`,
-    );
+  const openFollowUp = async () => {
+    const fallbackDraft =
+      `Subject: Pending documents — ${client?.name ?? 'Client'} (FY ${s.financialYear})\n\nDear ${client?.name ?? 'Client'},\n\nTo proceed with the compliance work for FY ${s.financialYear}, we request the following document(s):\n\n${missing.length ? missing.map(m => `  • ${m}`).join('\n') : '  • (none — checklist complete)'}\n\nKindly share them at your earliest convenience so we can complete verification within the agreed timeline.\n\nRegards,\nEngagement team — ${client?.staff ?? 'CA360 AI'}\n\n[Draft generated from the demo document checklist. This draft has not been sent to anyone.]`;
+    setDraft(fallbackDraft);
     setFollowUpOpen(true);
+    if (s.backendOnline) {
+      try {
+        const res = await apiCall<{ draft?: string }>('/api/assistant/followup', {
+          method: 'POST',
+          body: JSON.stringify({ client_id: s.selectedClientId, period: toBackendPeriod('November', s.financialYear) }),
+        });
+        if (res?.draft) setDraft(res.draft);
+      } catch {
+        // retain fallback draft
+      }
+    }
   };
 
   const iconFor = (name: string) => {

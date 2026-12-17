@@ -3,7 +3,8 @@ import { PageHeader } from '@/components/AppLayout';
 import { Badge } from '@/components/ui';
 import { draftKey, useStore } from '@/store/useStore';
 import { fmtRupees, fmtRupeesShort } from '@/lib/recon';
-import { downloadCsv, printPage } from '@/lib/service';
+import { toBackendPeriod } from '@/lib/backendSync';
+import { apiCall, apiDownloadBlob, downloadCsv, printPage } from '@/lib/service';
 
 export default function Reports() {
   const s = useStore();
@@ -31,6 +32,36 @@ export default function Reports() {
     downloadCsv(`gst_report_${client?.name ?? 'client'}.csv`, rows.map(r => r.join(',')).join('\n'));
   };
 
+  const downloadBackendPdf = async () => {
+    if (!s.backendOnline) { printPage(); return; }
+    try {
+      const gen = await apiCall<{ download_url?: string }>('/api/reports/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          client_id: s.selectedClientId,
+          report_type: 'GST_RECONCILIATION',
+          format: 'PDF',
+          period: toBackendPeriod('November', s.financialYear),
+        }),
+      });
+      if (gen?.download_url) {
+        const blob = await apiDownloadBlob(gen.download_url);
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `ca360_report_${s.selectedClientId}.pdf`;
+          a.click();
+          URL.revokeObjectURL(url);
+          return;
+        }
+      }
+    } catch {
+      // fall back to print dialog
+    }
+    printPage();
+  };
+
   return (
     <div className="animate-fade-in">
       <PageHeader
@@ -39,6 +70,7 @@ export default function Reports() {
         actions={
           <>
             <button className="btn-secondary" onClick={exportSummary} disabled={!recon}><FileSpreadsheet size={15} /> Export Summary (CSV)</button>
+            {s.backendOnline && <button className="btn-secondary" onClick={downloadBackendPdf}><Download size={15} /> Download PDF Report</button>}
             <button className="btn-primary" onClick={printPage}><Printer size={15} /> Print / Save PDF</button>
           </>
         }

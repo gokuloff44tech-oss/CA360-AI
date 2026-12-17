@@ -2,14 +2,19 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type {
   ActivityEvent, AuditFinding, CalendarEvent, Client, Conversation, DocCategory,
-  PurchaseRecord, Gstr2bRecord, ReconResult, ReviewItem, Task,
+  PurchaseRecord, Gstr2bRecord, ReconResult, RegulatoryRecord, ReviewItem, Task,
 } from '@/types';
 import {
   buildSeedAuditFindings, demoGstr2b, demoPurchaseRegister, engagementChecklist, auditDataset,
   seedCalendar, seedClients, seedTasks, STAFF,
 } from '@/data/seed';
 import { runAuditChecks } from '@/lib/recon';
-import { nowISO, todayISO } from '@/lib/service';
+import {
+  TASK_STATUS_TO_BACKEND, checkBackendHealth, fetchWorkspaceSnapshot, mapActivityFromBackend,
+  mapClientFromBackend, mapDocFromBackend, mapReconFromBackend, mapRegulationFromBackend,
+  mapReviewFromBackend, mapTaskFromBackend,
+} from '@/lib/backendSync';
+import { apiCall, nowISO, todayISO } from '@/lib/service';
 
 const p = (r: number) => r * 100; // rupees -> paise for synthetic seed rows
 
@@ -42,6 +47,9 @@ interface State {
   theme: 'light' | 'dark';
   gstExceptionStatus: Record<string, 'Investigating' | 'Sent for Review' | 'Evidence Requested'>;
   investigatedExceptions: string[];
+  backendOnline: boolean;
+  backendChecked: boolean;
+  regulations: RegulatoryRecord[];
 }
 
 interface Actions {
@@ -57,12 +65,14 @@ interface Actions {
   setReconResult: (key: string, result: ReconResult) => void;
   resetRecon: (key: string) => void;
   runAudit: () => void;
+  setAuditFindings: (findings: AuditFinding[], ran?: boolean) => void;
   updateAuditFinding: (id: string, patch: Partial<AuditFinding>) => void;
   addTask: (t: Partial<Task>) => Task;
   updateTask: (id: string, patch: Partial<Task>) => void;
   deleteTask: (id: string) => void;
-  addReview: (r: Partial<ReviewItem>) => void;
+  addReview: (r: Partial<ReviewItem>) => ReviewItem;
   updateReview: (id: string, patch: Partial<ReviewItem>) => void;
+  syncWorkspace: () => Promise<boolean>;
   addCalendar: (c: Partial<CalendarEvent>) => void;
   updateCalendar: (id: string, patch: Partial<CalendarEvent>) => void;
   deleteCalendar: (id: string) => void;
@@ -130,6 +140,9 @@ const initial = (): State => ({
   theme: 'light',
   gstExceptionStatus: {},
   investigatedExceptions: [],
+  backendOnline: false,
+  backendChecked: false,
+  regulations: [],
 });
 
 export const useStore = create<State & Actions>()(
@@ -154,13 +167,77 @@ export const useStore = create<State & Actions>()(
         }
       },
 
-      setClient: id => set({ selectedClientId: id }),
+      setClient: id => {
+        set({ selectedClientId: id });
+        if (get().backendOnline) {
+          void apiCall(`/api/clients/${encodeURIComponent(id)}/select`, { method: 'POST' }).catch(() => {});
+        }
+      },
       setYear: y => set({ financialYear: y }),
 
+      syncWorkspace: async () => {
+        const ok = await checkBackendHealth();
+        if (!ok) {
+          set({ backendOnline: false, backendChecked: true });
+          return false;
+        }
+        try {
+          const { dash, clientsResp, docsResp, regResp } = await fetchWorkspaceSnapshot();
+          if (!dash) {
+            set({ backendOnline: false, backendChecked: true });
+            return false;
+          }
+          const rawClients = clientsResp?.clients ?? (dash.clients as Array<Record<string, unknown>> | undefined) ?? [];
+          const mappedClients = rawClients.map(mapClientFromBackend);
+          const mappedDocs = (docsResp?.documents ?? []).map(d => mapDocFromBackend(d, get().financialYear));
+          const rawTasks = (dash.tasks as Array<Record<string, unknown>> | undefined) ?? [];
+          const mappedTasks = rawTasks.map(mapTaskFromBackend);
+          const rawReviews = (dash.reviews as Array<Record<string, unknown>> | undefined) ?? [];
+          const rawApprovals = (dash.approvals as Array<Record<string, unknown>> | undefined) ?? [];
+          const mappedReviews = [...rawReviews.map(mapReviewFromBackend), ...rawApprovals.map(mapReviewFromBackend)];
+          const rawActivity = (dash.recent_activity as Array<Record<string, unknown>> | undefined)
+            ?? (dash.audit_logs as Array<Record<string, unknown>> | undefined)
+            ?? [];
+          const mappedActivity = rawActivity.map(mapActivityFromBackend);
+          const mappedRegs = (regResp?.regulations ?? []).map(mapRegulationFromBackend);
+
+          const activeFromServer = (dash.active_client as Record<string, unknown> | undefined)?.id;
+          const currentSelected = get().selectedClientId;
+          const selectedValid = mappedClients.some(c => c.id === currentSelected);
+          const resolvedSelected = selectedValid
+            ? currentSelected
+            : (activeFromServer ? String(activeFromServer) : (mappedClients[0]?.id ?? currentSelected));
+
+          const reconResults = { ...get().reconResults };
+          const latestRec = dash.latest_reconciliation as Record<string, unknown> | null | undefined;
+          if (latestRec && latestRec.client_id) {
+            const k = draftKey(String(latestRec.client_id), get().financialYear);
+            reconResults[k] = mapReconFromBackend(latestRec);
+          }
+
+          set({
+            backendOnline: true,
+            backendChecked: true,
+            clients: mappedClients.length ? mappedClients : get().clients,
+            selectedClientId: resolvedSelected,
+            documents: mappedDocs,
+            tasks: mappedTasks,
+            reviews: mappedReviews,
+            activity: mappedActivity.length ? mappedActivity : get().activity,
+            regulations: mappedRegs,
+            reconResults,
+          });
+          return true;
+        } catch {
+          set({ backendOnline: false, backendChecked: true });
+          return false;
+        }
+      },
+
       addClient: c => {
-        const id = `c${Date.now()}`;
+        const tempId = `c${Date.now()}`;
         const client: Client = {
-          id, name: c.name ?? 'New Client', businessType: c.businessType ?? '',
+          id: tempId, name: c.name ?? 'New Client', businessType: c.businessType ?? '',
           gstin: c.gstin ?? '', engagementType: c.engagementType ?? 'GST filing',
           staff: c.staff ?? STAFF[0], status: c.status ?? 'Onboarding',
           contactEmail: c.contactEmail ?? '', contactPhone: c.contactPhone ?? '',
@@ -168,20 +245,63 @@ export const useStore = create<State & Actions>()(
         };
         set(s => ({ clients: [...s.clients, client] }));
         get().logActivity('client', `Client "${client.name}" added.`, client.id);
+        if (get().backendOnline) {
+          void apiCall<{ client?: Record<string, unknown> }>('/api/clients', {
+            method: 'POST',
+            body: JSON.stringify({
+              business_name: client.name,
+              business_type: client.businessType,
+              state: client.city || 'Tamil Nadu',
+              synthetic_gst_identifier: client.gstin,
+              contact_email: client.contactEmail,
+              engagement_type: client.engagementType,
+              assigned_staff: client.staff,
+              financial_year: get().financialYear,
+            }),
+          }).then(res => {
+            if (res?.client) {
+              const serverClient = mapClientFromBackend(res.client);
+              set(s => ({ clients: s.clients.map(x => (x.id === tempId ? serverClient : x)) }));
+            }
+          }).catch(() => {});
+        }
       },
-      updateClient: (id, patch) =>
-        set(s => ({ clients: s.clients.map(c => (c.id === id ? { ...c, ...patch } : c)) })),
+      updateClient: (id, patch) => {
+        set(s => ({ clients: s.clients.map(c => (c.id === id ? { ...c, ...patch } : c)) }));
+        if (get().backendOnline) {
+          void apiCall(`/api/clients/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              business_name: patch.name,
+              business_type: patch.businessType,
+              state: patch.city,
+              synthetic_gst_identifier: patch.gstin,
+              engagement_type: patch.engagementType,
+              assigned_staff: patch.staff,
+              status: patch.status,
+            }),
+          }).catch(() => {});
+        }
+      },
       archiveClient: id => {
         const c = get().clients.find(x => x.id === id);
-        set(s => ({ clients: s.clients.map(c => (c.id === id ? { ...c, status: 'Archived' } : c)) }));
+        set(s => ({ clients: s.clients.map(x => (x.id === id ? { ...x, status: 'Archived' } : x)) }));
         if (c) get().logActivity('client', `Client "${c.name}" archived.`, id);
+        if (get().backendOnline) {
+          void apiCall(`/api/clients/${encodeURIComponent(id)}/archive`, { method: 'POST' }).catch(() => {});
+        }
       },
 
       addDocument: d =>
         set(s => ({
           documents: [d, ...s.documents],
         })),
-      removeDocument: id => set(s => ({ documents: s.documents.filter(d => d.id !== id) })),
+      removeDocument: id => {
+        set(s => ({ documents: s.documents.filter(d => d.id !== id) }));
+        if (get().backendOnline) {
+          void apiCall(`/api/documents/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+        }
+      },
 
       setReconDraft: (key, draft) => set(s => ({ reconDrafts: { ...s.reconDrafts, [key]: draft } })),
       setReconResult: (key, result) => set(s => ({ reconResults: { ...s.reconResults, [key]: result } })),
@@ -196,34 +316,94 @@ export const useStore = create<State & Actions>()(
         set({ auditRan: true, auditFindings: runAuditChecks(auditDataset) });
         get().logActivity('check', 'Audit verification executed — rule-based checks run on the synthetic audit dataset.');
       },
+      setAuditFindings: (findings, ran = true) => set({ auditFindings: findings, auditRan: ran }),
       updateAuditFinding: (id, patch) =>
         set(s => ({ auditFindings: s.auditFindings.map(f => (f.id === id ? { ...f, ...patch } : f)) })),
 
       addTask: t => {
-        const id = `t${Date.now()}`;
+        const tempId = `t${Date.now()}`;
         const task: Task = {
-          id, title: t.title ?? 'Untitled task', clientId: t.clientId ?? null,
+          id: tempId, title: t.title ?? 'Untitled task', clientId: t.clientId ?? null,
           description: t.description ?? '', priority: t.priority ?? 'Medium',
           assignee: t.assignee ?? STAFF[0], dueDate: t.dueDate ?? todayISO(),
           status: t.status ?? 'To Do', findingKey: t.findingKey, createdAt: nowISO(),
         };
         set(s => ({ tasks: [task, ...s.tasks] }));
         get().logActivity('task', `Task created: "${task.title}".`, task.clientId);
+        if (get().backendOnline) {
+          const cid = task.clientId ?? get().selectedClientId;
+          void apiCall<{ task?: Record<string, unknown> }>('/api/tasks', {
+            method: 'POST',
+            body: JSON.stringify({
+              client_id: cid,
+              title: task.title,
+              description: task.description,
+              priority: task.priority,
+              assigned_person: task.assignee,
+              due_date: task.dueDate,
+              related_finding_id: task.findingKey,
+            }),
+          }).then(res => {
+            if (res?.task) {
+              const mapped = mapTaskFromBackend(res.task);
+              set(s => ({ tasks: s.tasks.map(x => (x.id === tempId ? mapped : x)) }));
+            }
+          }).catch(() => {});
+        }
         return task;
       },
-      updateTask: (id, patch) => set(s => ({ tasks: s.tasks.map(t => (t.id === id ? { ...t, ...patch } : t)) })),
-      deleteTask: id => set(s => ({ tasks: s.tasks.filter(t => t.id !== id) })),
+      updateTask: (id, patch) => {
+        set(s => ({ tasks: s.tasks.map(t => (t.id === id ? { ...t, ...patch } : t)) }));
+        if (get().backendOnline) {
+          void apiCall(`/api/tasks/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              title: patch.title,
+              description: patch.description,
+              assignee: patch.assignee,
+              due_date: patch.dueDate,
+              priority: patch.priority,
+              status: patch.status ? TASK_STATUS_TO_BACKEND[patch.status] : undefined,
+            }),
+          }).catch(() => {});
+        }
+      },
+      deleteTask: id => {
+        set(s => ({ tasks: s.tasks.filter(t => t.id !== id) }));
+        if (get().backendOnline) {
+          void apiCall(`/api/tasks/${encodeURIComponent(id)}?confirm=true`, { method: 'DELETE' }).catch(() => {});
+        }
+      },
 
       addReview: r => {
-        const id = `rev${Date.now()}`;
+        const tempId = `rev${Date.now()}`;
         const item: ReviewItem = {
-          id, clientId: r.clientId ?? get().selectedClientId,
+          id: tempId, clientId: r.clientId ?? get().selectedClientId,
           finding: r.finding ?? '', evidence: r.evidence ?? '',
           recommendation: r.recommendation ?? '', proposedAction: r.proposedAction ?? '',
           status: 'Pending', reviewerComment: '', updatedAt: nowISO(),
           findingKey: r.findingKey,
         };
         set(s => ({ reviews: [item, ...s.reviews] }));
+        if (get().backendOnline) {
+          void apiCall<{ review?: Record<string, unknown> }>('/api/reviews', {
+            method: 'POST',
+            body: JSON.stringify({
+              client_id: item.clientId,
+              finding_id: item.findingKey,
+              period: get().financialYear,
+              category: item.finding,
+              evidence: item.evidence,
+              proposed_action: item.proposedAction || item.finding,
+              draft_content: item.recommendation || item.proposedAction || item.finding,
+            }),
+          }).then(res => {
+            if (res?.review) {
+              const mapped = mapReviewFromBackend(res.review);
+              set(s => ({ reviews: s.reviews.map(x => (x.id === tempId ? mapped : x)) }));
+            }
+          }).catch(() => {});
+        }
         return item;
       },
       updateReview: (id, patch) =>
@@ -278,6 +458,12 @@ export const useStore = create<State & Actions>()(
 
       resetDemo: () => {
         set({ ...initial(), booted: true });
+        if (get().backendOnline) {
+          void apiCall('/api/demo/reset', {
+            method: 'POST',
+            body: JSON.stringify({ confirm: true }),
+          }).then(() => get().syncWorkspace()).catch(() => {});
+        }
       },
     }),
     {

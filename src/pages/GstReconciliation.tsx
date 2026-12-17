@@ -10,7 +10,8 @@ import {
   answerQuestion, fmtRupees, fmtRupeesShort, parseReconCsv, runReconciliation,
   sampleGstr2bCsv, samplePurchaseCsv,
 } from '@/lib/recon';
-import { downloadCsv, parseCsvText } from '@/lib/service';
+import { mapReconFromBackend, toBackendPeriod } from '@/lib/backendSync';
+import { apiUpload, downloadCsv, parseCsvText } from '@/lib/service';
 import { draftKey, useStore } from '@/store/useStore';
 
 const STEPS = ['Validating records', 'Matching invoices', 'Checking differences', 'Preparing findings'];
@@ -69,6 +70,39 @@ export default function GstReconciliation() {
     const booksText = customBooks ?? samplePurchaseCsv;
     const b2bText = custom2b ?? sampleGstr2bCsv;
     setRunning(true); setCsvError('');
+
+    if (s.backendOnline) {
+      try {
+        for (let i = 0; i < 2; i += 1) {
+          setStepIdx(i);
+          await new Promise(r => setTimeout(r, 140));
+        }
+        const form = new FormData();
+        form.append('client_id', s.selectedClientId);
+        form.append('period', toBackendPeriod(period, s.financialYear));
+        form.append('purchase_register', new Blob([booksText], { type: 'text/csv' }), booksFile || 'purchase_register.csv');
+        form.append('gstr_2b', new Blob([b2bText], { type: 'text/csv' }), file2b || 'gstr2b.csv');
+        setStepIdx(2);
+        const resp = await apiUpload<{ reconciliation?: Record<string, unknown> }>('/api/reconciliation/run', form);
+        if (resp?.reconciliation) {
+          setStepIdx(3);
+          const mapped = mapReconFromBackend(resp.reconciliation, booksFile || 'purchase_register.csv', file2b || 'gstr2b.csv');
+          mapped.clientId = s.selectedClientId;
+          mapped.period = `${period} ${s.financialYear}`;
+          s.setReconResult(key, mapped);
+          await s.syncWorkspace();
+          setRunning(false);
+          setStepIdx(-1);
+          return;
+        }
+      } catch (err) {
+        setCsvError((err as Error).message);
+        setRunning(false);
+        setStepIdx(-1);
+        return;
+      }
+    }
+
     const booksParsed = parseCsvText(booksText);
     const b2bParsed = parseCsvText(b2bText);
     const { records: books, parseErrors: e1 } = checkColumns(booksParsed);

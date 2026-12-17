@@ -11,6 +11,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const navigate = useNavigate();
   const theme = useStore(s => s.theme);
+  const syncWorkspace = useStore(s => s.syncWorkspace);
+
+  useEffect(() => {
+    void syncWorkspace();
+  }, [syncWorkspace]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
