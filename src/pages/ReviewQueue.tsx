@@ -91,7 +91,7 @@ export default function ReviewQueue() {
               <div key={r.id} className="card p-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={STATUS_TONE[r.status]}>{r.status}</Badge>
-                  <span className="text-[12px] text-ink-500">{client?.name ?? 'Workspace'} • updated {new Date(r.updatedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                  <span className="text-[12px] text-ink-500">{client?.name ?? 'Workspace'} • updated {new Date(r.updatedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', timeZoneName: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
                 </div>
                 <h3 className="mt-2 text-[14px] font-semibold text-ink-900 dark:text-white">{r.finding}</h3>
                 <dl className="mt-2.5 grid md:grid-cols-3 gap-2.5 text-[12.5px]">

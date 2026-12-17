@@ -11,10 +11,10 @@ import {
 import { runAuditChecks } from '@/lib/recon';
 import {
   TASK_STATUS_TO_BACKEND, checkBackendHealth, fetchWorkspaceSnapshot, mapActivityFromBackend,
-  mapClientFromBackend, mapDocFromBackend, mapReconFromBackend, mapRegulationFromBackend,
+  mapRegulationFromBackend, mapClientFromBackend, mapDocFromBackend, mapReconFromBackend, toBackendPeriod,
   mapReviewFromBackend, mapTaskFromBackend,
 } from '@/lib/backendSync';
-import { apiCall, nowISO, todayISO } from '@/lib/service';
+import { isDemoMode, apiCall, nowISO, todayISO } from '@/lib/service';
 
 const p = (r: number) => r * 100; // rupees -> paise for synthetic seed rows
 
@@ -29,6 +29,7 @@ interface State {
   booted: boolean;
   clients: Client[];
   selectedClientId: string;
+  taxMonth: string;
   financialYear: string;
   documents: {
     id: string; clientId: string; period: string; category: DocCategory;
@@ -59,6 +60,7 @@ interface State {
 interface Actions {
   boot: (demo?: 'gst' | null) => void;
   setClient: (id: string) => void;
+  setTaxMonth: (month: string) => void;
   setYear: (y: string) => void;
   addClient: (c: Partial<Client>) => void;
   updateClient: (id: string, patch: Partial<Client>) => void;
@@ -124,17 +126,17 @@ const initial = (): State => ({
   booted: false,
   clients: seedClients,
   selectedClientId: 'c1',
-  financialYear: '2026-27',
+  financialYear: '2026-27', taxMonth: 'November',
   documents: seedDocs(),
   reconDrafts: {},
   reconResults: {},
-  auditFindings: buildSeedAuditFindings(),
+  auditFindings: isDemoMode() ? buildSeedAuditFindings() : [],
   auditRan: false,
   tasks: seedTasks,
   reviews: makeReviewsFromTasks(seedTasks),
   calendar: seedCalendar,
   conversations: [
-    { id: 'conv1', title: 'New conversation', clientId: 'c1', period: '2026-27', mode: 'Client Records', messages: [], createdAt: nowISO() },
+    { id: 'conv1', title: 'New conversation', clientId: 'c1', period: '2026-11', mode: 'Client Records', messages: [], createdAt: nowISO() },
   ],
   activity: [
     { id: 'a1', at: '2026-12-11T04:32:00Z', kind: 'upload', message: 'GSTR-2B export parsed for Kovai Precision Components Pvt Ltd (2 rows).', clientId: 'c1' },
@@ -162,9 +164,9 @@ export const useStore = create<State & Actions>()(
 
       boot: demo => {
         if (demo === 'gst') {
-          const key = draftKey('c1', '2026-27');
+          const key = draftKey('c1', '2026-11');
           set({
-            booted: true, selectedClientId: 'c1', financialYear: '2026-27',
+            booted: true, selectedClientId: 'c1', financialYear: '2026-27', taxMonth: 'November',
             reconDrafts: {
               ...get().reconDrafts,
               [key]: { books: demoPurchaseRegister, b2b: demoGstr2b, sourceBooks: 'purchase_register.csv', source2b: 'gstr2b_nov2026.csv' },
@@ -178,12 +180,15 @@ export const useStore = create<State & Actions>()(
       },
 
       setClient: id => {
-        set({ selectedClientId: id });
+        set({ selectedClientId: id, auditFindings: [], auditRan: false });
         if (get().backendOnline) {
-          void apiCall(`/api/clients/${encodeURIComponent(id)}/select`, { method: 'POST' }).catch(() => {});
+          void apiCall(`/api/clients/${encodeURIComponent(id)}/select`, { method: 'POST' }).catch(() => {
+            set({ backendOnline: false, backendChecked: true });
+          });
         }
       },
-      setYear: y => set({ financialYear: y }),
+      setTaxMonth: taxMonth => set({ taxMonth, auditFindings: [], auditRan: false }),
+      setYear: y => set({ financialYear: y, auditFindings: [], auditRan: false }),
 
       syncWorkspace: async () => {
         const ok = await checkBackendHealth();
@@ -193,7 +198,7 @@ export const useStore = create<State & Actions>()(
         }
         try {
           const { dash, clientsResp, docsResp, regResp, statusResp } = await fetchWorkspaceSnapshot();
-          if (!dash) {
+          if (!dash || !clientsResp?.clients || !docsResp?.documents) {
             set({ backendOnline: false, backendChecked: true });
             return false;
           }
@@ -209,7 +214,7 @@ export const useStore = create<State & Actions>()(
             ?? (dash.audit_logs as Array<Record<string, unknown>> | undefined)
             ?? [];
           const mappedActivity = rawActivity.map(mapActivityFromBackend);
-          const mappedRegs = (regResp?.regulations ?? []).map(mapRegulationFromBackend);
+
 
           const activeFromServer = (dash.active_client as Record<string, unknown> | undefined)?.id;
           const currentSelected = get().selectedClientId;
@@ -220,8 +225,8 @@ export const useStore = create<State & Actions>()(
 
           const reconResults = { ...get().reconResults };
           const latestRec = dash.latest_reconciliation as Record<string, unknown> | null | undefined;
-          if (latestRec && latestRec.client_id) {
-            const k = draftKey(String(latestRec.client_id), get().financialYear);
+          if (latestRec?.client_id && /^\d{4}-\d{2}$/.test(String(latestRec.period))) {
+            const k = draftKey(String(latestRec.client_id), String(latestRec.period));
             reconResults[k] = mapReconFromBackend(latestRec);
           }
 
@@ -230,13 +235,14 @@ export const useStore = create<State & Actions>()(
             backendChecked: true,
             geminiEnabled: Boolean(statusResp?.gemini_configured),
             elevenlabsEnabled: Boolean(statusResp?.elevenlabs_configured),
-            clients: mappedClients.length ? mappedClients : get().clients,
+            clients: mappedClients,
             selectedClientId: resolvedSelected,
             documents: mappedDocs,
             tasks: mappedTasks,
             reviews: mappedReviews,
-            activity: mappedActivity.length ? mappedActivity : get().activity,
-            regulations: mappedRegs,
+            activity: mappedActivity,
+            regulations: (regResp?.regulations ?? []).map(mapRegulationFromBackend)
+              .map(r => ({ ...r, verificationStatus: 'Reference only • verify with authority' })),
             reconResults,
           });
           return true;
@@ -275,7 +281,9 @@ export const useStore = create<State & Actions>()(
               const serverClient = mapClientFromBackend(res.client);
               set(s => ({ clients: s.clients.map(x => (x.id === tempId ? serverClient : x)) }));
             }
-          }).catch(() => {});
+          }).catch(() => {
+            set({ backendOnline: false, backendChecked: true });
+          });
         }
       },
       updateClient: (id, patch) => {
@@ -292,7 +300,9 @@ export const useStore = create<State & Actions>()(
               assigned_staff: patch.staff,
               status: patch.status,
             }),
-          }).catch(() => {});
+          }).catch(() => {
+            set({ backendOnline: false, backendChecked: true });
+          });
         }
       },
       archiveClient: id => {
@@ -300,7 +310,9 @@ export const useStore = create<State & Actions>()(
         set(s => ({ clients: s.clients.map(x => (x.id === id ? { ...x, status: 'Archived' } : x)) }));
         if (c) get().logActivity('client', `Client "${c.name}" archived.`, id);
         if (get().backendOnline) {
-          void apiCall(`/api/clients/${encodeURIComponent(id)}/archive`, { method: 'POST' }).catch(() => {});
+          void apiCall(`/api/clients/${encodeURIComponent(id)}/archive`, { method: 'POST' }).catch(() => {
+            set({ backendOnline: false, backendChecked: true });
+          });
         }
       },
 
@@ -311,7 +323,9 @@ export const useStore = create<State & Actions>()(
       removeDocument: id => {
         set(s => ({ documents: s.documents.filter(d => d.id !== id) }));
         if (get().backendOnline) {
-          void apiCall(`/api/documents/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+          void apiCall(`/api/documents/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {
+            set({ backendOnline: false, backendChecked: true });
+          });
         }
       },
 
@@ -360,7 +374,9 @@ export const useStore = create<State & Actions>()(
               const mapped = mapTaskFromBackend(res.task);
               set(s => ({ tasks: s.tasks.map(x => (x.id === tempId ? mapped : x)) }));
             }
-          }).catch(() => {});
+          }).catch(() => {
+            set({ backendOnline: false, backendChecked: true });
+          });
         }
         return task;
       },
@@ -377,13 +393,17 @@ export const useStore = create<State & Actions>()(
               priority: patch.priority,
               status: patch.status ? TASK_STATUS_TO_BACKEND[patch.status] : undefined,
             }),
-          }).catch(() => {});
+          }).catch(() => {
+            set({ backendOnline: false, backendChecked: true });
+          });
         }
       },
       deleteTask: id => {
         set(s => ({ tasks: s.tasks.filter(t => t.id !== id) }));
         if (get().backendOnline) {
-          void apiCall(`/api/tasks/${encodeURIComponent(id)}?confirm=true`, { method: 'DELETE' }).catch(() => {});
+          void apiCall(`/api/tasks/${encodeURIComponent(id)}?confirm=true`, { method: 'DELETE' }).catch(() => {
+            set({ backendOnline: false, backendChecked: true });
+          });
         }
       },
 
@@ -403,7 +423,7 @@ export const useStore = create<State & Actions>()(
             body: JSON.stringify({
               client_id: item.clientId,
               finding_id: item.findingKey,
-              period: get().financialYear,
+              period: toBackendPeriod(get().taxMonth, get().financialYear),
               category: item.finding,
               evidence: item.evidence,
               proposed_action: item.proposedAction || item.finding,
@@ -414,7 +434,9 @@ export const useStore = create<State & Actions>()(
               const mapped = mapReviewFromBackend(res.review);
               set(s => ({ reviews: s.reviews.map(x => (x.id === tempId ? mapped : x)) }));
             }
-          }).catch(() => {});
+          }).catch(() => {
+            set({ backendOnline: false, backendChecked: true });
+          });
         }
         return item;
       },
@@ -443,7 +465,7 @@ export const useStore = create<State & Actions>()(
         const id = `conv${Date.now()}`;
         set(s => ({
           conversations: [
-            { id, title: 'New conversation', clientId: s.selectedClientId, period: s.financialYear, mode: 'Client Records' as const, messages: [], createdAt: nowISO() },
+            { id, title: 'New conversation', clientId: s.selectedClientId, period: toBackendPeriod(s.taxMonth, s.financialYear), mode: 'Client Records' as const, messages: [], createdAt: nowISO() },
             ...s.conversations,
           ],
         }));
@@ -476,14 +498,16 @@ export const useStore = create<State & Actions>()(
           void apiCall('/api/demo/reset', {
             method: 'POST',
             body: JSON.stringify({ confirm: true }),
-          }).then(() => get().syncWorkspace()).catch(() => {});
+          }).then(() => get().syncWorkspace()).catch(() => {
+            set({ backendOnline: false, backendChecked: true });
+          });
         }
       },
     }),
     {
-      name: 'ca360-ai-demo-v1',
+      name: isDemoMode() ? 'ca360-ai-demo-v1' : 'ca360-api-v2',
       partialize: s => ({
-        clients: s.clients, selectedClientId: s.selectedClientId, financialYear: s.financialYear,
+        clients: s.clients, selectedClientId: s.selectedClientId, financialYear: s.financialYear, taxMonth: s.taxMonth,
         documents: s.documents, reconDrafts: s.reconDrafts, reconResults: s.reconResults,
         auditFindings: s.auditFindings, auditRan: s.auditRan, tasks: s.tasks,
         reviews: s.reviews, calendar: s.calendar, conversations: s.conversations,
@@ -499,6 +523,6 @@ export const useSelectedClient = () =>
   useStore(s => s.clients.find(c => c.id === s.selectedClientId) ?? null);
 
 export const useDraftKey = () =>
-  useStore(s => draftKey(s.selectedClientId, s.financialYear));
+  useStore(s => draftKey(s.selectedClientId, toBackendPeriod(s.taxMonth, s.financialYear)));
 
 export { draftKey, engagementChecklist, p };

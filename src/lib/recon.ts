@@ -327,7 +327,7 @@ export function answerQuestion(
         source: 'Local workspace state',
       };
     }
-    const exceptions = recon.rows.filter(r => r.status !== 'Matched' && r.status !== 'Invalid Record');
+    const exceptions = recon.rows.filter(r => r.status !== 'Matched');
     if (!exceptions.length) {
       return {
         text: `No invoice exceptions require attention for ${client?.name ?? 'this client'} for ${recon.period}. All reconciled invoices matched.`,
@@ -337,8 +337,8 @@ export function answerQuestion(
     const lines: string[] = [];
     const mismatches = exceptions.filter(e => e.status === 'Value Mismatch');
     const missing = exceptions.filter(e => e.status === 'Missing in GSTR-2B');
-    if (mismatches.length) {
-      lines.push(`${mismatches.length === 1 ? 'One invoice exception requires' : `${mismatches.length} invoice exceptions require`} review.`);
+    if (exceptions.length) {
+      lines.push(`${exceptions.length === 1 ? 'One invoice exception requires' : `${exceptions.length} invoice exceptions require`} review.`);
     }
     mismatches.forEach(m => {
       lines.push(`${m.invoiceId} has a taxable value difference of ₹${(Math.abs(m.difference) / 100).toLocaleString('en-IN')} between the purchase register and GSTR-2B.`);
@@ -350,7 +350,7 @@ export function answerQuestion(
     let n = 1;
     mismatches.forEach(m => lines.push(`${n++}. Verify the supporting invoice for ${m.invoiceId}.`));
     missing.forEach(m => lines.push(`${n++}. Request supporting evidence for ${m.invoiceId}.`));
-    lines.push(`${n}. Submit ${exceptions.length === 1 ? 'the finding' : 'both findings'} for CA review.`);
+    lines.push(`${n}. Submit ${exceptions.length === 1 ? 'the finding' : 'all findings'} for CA review.`);
     return {
       text: lines.join('\n\n'),
       evidence: exceptions.map(e => ({ label: `${e.invoiceId} — ${e.status}`, kind: 'gst' as const, refId: e.id })),
@@ -405,7 +405,7 @@ export function answerQuestion(
 
   if (/evidence|what evidence should/.test(ql)) {
     if (!recon) return { text: 'Please run the GST reconciliation first so I can point you to the relevant evidence.', evidence: [], source: 'Local workspace state' };
-    const open = recon.rows.filter(r => r.status !== 'Matched' && r.status !== 'Invalid Record');
+    const open = recon.rows.filter(r => r.status !== 'Matched');
     if (!open.length) return { text: 'There are no open exceptions requiring evidence for the selected client and period.', evidence: [], source: 'GST reconciliation result' };
     return {
       text: `Review the following evidence:\n\n${open.map(o => `- ${o.invoiceId}: ${o.reason} ${o.sourceRowBooks ? `(purchase register row ${o.sourceRowBooks})` : ''}${o.sourceRow2b ? ` (GSTR-2B row ${o.sourceRow2b})` : ''}`).join('\n')}`,

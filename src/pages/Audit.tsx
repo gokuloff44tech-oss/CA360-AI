@@ -22,16 +22,24 @@ export default function Audit() {
       try {
         const res = await apiCall<{ findings?: Array<Record<string, unknown>> }>('/api/verify', {
           method: 'POST',
-          body: JSON.stringify({ client_id: s.selectedClientId, period: toBackendPeriod('November', s.financialYear) }),
+          body: JSON.stringify({ client_id: s.selectedClientId, period: toBackendPeriod(s.taxMonth, s.financialYear) }),
         });
-        if (res?.findings && res.findings.length > 0) {
+        const now = useStore.getState();
+        if (now.selectedClientId !== s.selectedClientId || now.taxMonth !== s.taxMonth || now.financialYear !== s.financialYear) {
+          setRunning(false);
+          return;
+        }
+        if (Array.isArray(res?.findings)) {
           s.setAuditFindings(res.findings.map(mapAuditFindingFromBackend), true);
           await s.syncWorkspace();
           setRunning(false);
           return;
         }
-      } catch {
-        // fall through to deterministic local checks if verification endpoint has no uploaded docs
+        throw new Error('Missing verification result');
+      } catch (error) {
+        setRunning(false);
+        window.alert('Verification failed. ' + (error as Error).message);
+        return;
       }
     }
     await new Promise(r => setTimeout(r, 450));

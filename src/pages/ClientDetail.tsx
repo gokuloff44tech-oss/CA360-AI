@@ -1,3 +1,4 @@
+import { toBackendPeriod } from '@/lib/backendSync';
 import { ArrowLeft, Building2, Mail, MapPin, Phone } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -27,7 +28,7 @@ export default function ClientDetail() {
   const have = new Set(docs.map(d => d.category));
   const missing = engagementChecklist.filter(c => !have.has(c));
   const pct = Math.round(((engagementChecklist.length - missing.length) / engagementChecklist.length) * 100);
-  const recon = s.reconResults[draftKey(client.id, s.financialYear)] ?? null;
+  const recon = s.reconResults[draftKey(client.id, toBackendPeriod(s.taxMonth, s.financialYear))] ?? null;
   const tasks = s.tasks.filter(t => t.clientId === client.id);
   const activity = s.activity.filter(a => a.clientId === client.id);
   const openIssues = (recon ? recon.rows.filter(r => r.status !== 'Matched').length : 0) + s.auditFindings.filter(f => f.reviewStatus === 'Open').length;

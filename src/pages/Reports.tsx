@@ -4,12 +4,12 @@ import { Badge } from '@/components/ui';
 import { draftKey, useStore } from '@/store/useStore';
 import { fmtRupees, fmtRupeesShort } from '@/lib/recon';
 import { toBackendPeriod } from '@/lib/backendSync';
-import { apiCall, apiDownloadBlob, downloadCsv, printPage } from '@/lib/service';
+import { apiCall, apiDownloadBlob, downloadCsv, exportRows, printPage } from '@/lib/service';
 
 export default function Reports() {
   const s = useStore();
   const client = s.clients.find(c => c.id === s.selectedClientId) ?? null;
-  const recon = s.reconResults[draftKey(s.selectedClientId, s.financialYear)] ?? null;
+  const recon = s.reconResults[draftKey(s.selectedClientId, toBackendPeriod(s.taxMonth, s.financialYear))] ?? null;
   const docs = s.documents.filter(d => d.clientId === s.selectedClientId);
   const tasks = s.tasks.filter(t => t.clientId === s.selectedClientId);
 
@@ -29,7 +29,7 @@ export default function Reports() {
       ['GSTR-2B total (INR)', (t.gstr2bTotal / 100).toFixed(2)],
       ['Difference (INR)', ((t.booksTotal - t.gstr2bTotal) / 100).toFixed(2)],
     ];
-    downloadCsv(`gst_report_${client?.name ?? 'client'}.csv`, rows.map(r => r.join(',')).join('\n'));
+    downloadCsv(`gst_report_${client?.name ?? 'client'}.csv`, exportRows(rows));
   };
 
   const downloadBackendPdf = async () => {
@@ -41,7 +41,7 @@ export default function Reports() {
           client_id: s.selectedClientId,
           report_type: 'GST_RECONCILIATION',
           format: 'PDF',
-          period: toBackendPeriod('November', s.financialYear),
+          period: toBackendPeriod(s.taxMonth, s.financialYear),
         }),
       });
       if (gen?.download_url) {
@@ -56,15 +56,15 @@ export default function Reports() {
           return;
         }
       }
-    } catch {
-      // fall back to print dialog
+      throw new Error('No PDF returned.');
+    } catch (error) {
+      window.alert('Report download failed. ' + (error as Error).message);
     }
-    printPage();
   };
 
   return (
     <div className="animate-fade-in">
-      <PageHeader
+      <div className="no-print"><PageHeader
         title="Reports"
         subtitle={`Printable working-paper report for ${client?.name ?? 'the selected client'} — FY ${s.financialYear}.`}
         actions={
@@ -74,7 +74,7 @@ export default function Reports() {
             <button className="btn-primary" onClick={printPage}><Printer size={15} /> Print / Save PDF</button>
           </>
         }
-      />
+      /></div>
 
       <div className="card p-6 lg:p-8 print:shadow-none">
         <div className="flex items-start justify-between border-b border-ink-200 dark:border-navy-600 pb-4">
@@ -149,14 +149,14 @@ export default function Reports() {
 
         <div className="mt-8 grid md:grid-cols-2 gap-6">
           <div>
-            <h3 className="text-[13px] font-semibold text-ink-900 dark:text-white">Documents on file</h3>
+            <h3 className="text-[13px] font-semibold text-ink-900 dark:text-white">Client documents on file (all periods)</h3>
             <ul className="mt-2 space-y-1 text-[12.5px] text-ink-600 dark:text-ink-300">
               {docs.map(d => <li key={d.id}>• {d.fileName} — {d.category} ({d.status})</li>)}
               {!docs.length && <li>• None</li>}
             </ul>
           </div>
           <div>
-            <h3 className="text-[13px] font-semibold text-ink-900 dark:text-white">Open tasks</h3>
+            <h3 className="text-[13px] font-semibold text-ink-900 dark:text-white">Open client tasks (all periods)</h3>
             <ul className="mt-2 space-y-1 text-[12.5px] text-ink-600 dark:text-ink-300">
               {tasks.filter(t => t.status !== 'Completed').map(t => <li key={t.id}>• {t.title} ({t.status}, due {t.dueDate})</li>)}
               {!tasks.filter(t => t.status !== 'Completed').length && <li>• None</li>}
@@ -166,7 +166,7 @@ export default function Reports() {
       </div>
 
       <p className="mt-3 text-[11.5px] text-ink-400 flex items-center gap-1.5 no-print">
-        <Download size={13} /> Use your browser's print dialog and choose "Save as PDF" for a PDF-ready copy.
+        <Download size={13} /> Use your browser's print dialog and choose "Save as PDF" and disable browser headers and footers.
       </p>
     </div>
   );

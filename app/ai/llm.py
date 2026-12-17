@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from urllib.parse import urlsplit
 from typing import Any, Dict, Optional, Tuple
 
 import httpx
@@ -32,7 +33,8 @@ def check_ai_service_health() -> Dict[str, Any]:
         return {"configured": False, "reachable": False, "url": None, "status": "unconfigured"}
     timeout = httpx.Timeout(min(get_ai_timeout_seconds(), 2.0), connect=0.25)
     try:
-        with httpx.Client(timeout=timeout) as client:
+        local = urlsplit(ai_url).hostname in {"localhost", "127.0.0.1", "::1"}
+        with httpx.Client(timeout=timeout, trust_env=not local) as client:
             resp = client.get(f"{ai_url}/health")
             return {
                 "configured": True,
@@ -58,7 +60,8 @@ def call_ai_gateway(endpoint: str, payload: Dict[str, Any]) -> Tuple[Optional[Di
     timeout = httpx.Timeout(read_timeout, connect=0.25)
     path = endpoint if endpoint.startswith("/") else f"/{endpoint}"
     try:
-        with httpx.Client(timeout=timeout) as client:
+        local = urlsplit(ai_url).hostname in {"localhost", "127.0.0.1", "::1"}
+        with httpx.Client(timeout=timeout, trust_env=not local) as client:
             resp = client.post(f"{ai_url}{path}", json=payload)
             resp.raise_for_status()
             data = resp.json()

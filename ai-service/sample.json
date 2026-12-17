@@ -1,0 +1,21 @@
+{
+  "client_id": "C001",
+  "period": "2026-11",
+  "question": "What needs review?",
+  "evidence": [
+    {
+      "finding_id": "F-A",
+      "invoice_id": "INV-002",
+      "status": "VALUE_MISMATCH",
+      "books_value": "8000.00",
+      "gstr2b_value": "7500.00"
+    },
+    {
+      "finding_id": "F-B",
+      "invoice_id": "INV-003",
+      "status": "MISSING_IN_2B",
+      "books_value": "5000.00",
+      "gstr2b_value": null
+    }
+  ]
+}

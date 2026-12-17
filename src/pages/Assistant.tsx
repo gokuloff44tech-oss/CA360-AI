@@ -110,7 +110,15 @@ export default function Assistant() {
   const s = useStore();
   const nav = useNavigate();
   const [chatLang, setChatLang] = useState<'en' | 'ta'>('en');
-  const [activeId, setActiveId] = useState(s.conversations[0]?.id ?? '');
+  const period = toBackendPeriod(s.taxMonth, s.financialYear);
+  const [activeId, setActiveId] = useState('');
+  useEffect(() => {
+    const state = useStore.getState();
+    const existing = state.conversations.find(c => c.clientId === state.selectedClientId && c.period === period);
+    setActiveId(existing?.id ?? state.addConversation());
+    setInput('');
+    setAttachedFile(null);
+  }, [s.selectedClientId, period]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
@@ -136,8 +144,8 @@ export default function Assistant() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const client = s.clients.find(c => c.id === s.selectedClientId) ?? null;
-  const conv = s.conversations.find(c => c.id === activeId) ?? s.conversations[0];
-  const recon = s.reconResults[draftKey(s.selectedClientId, s.financialYear)] ?? null;
+  const conv = s.conversations.find(c => c.id === activeId && c.clientId === s.selectedClientId && c.period === period);
+  const recon = s.reconResults[draftKey(s.selectedClientId, period)] ?? null;
   const voiceSupported = useMemo(
     () => typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window),
     [],
@@ -252,7 +260,7 @@ export default function Assistant() {
         messages: updatedHistory,
         title: conv.messages.length === 0 ? q.slice(0, 40) : conv.title,
         clientId: s.selectedClientId,
-        period: s.financialYear,
+        period,
       });
       setInput('');
       setBusy(true);
@@ -262,7 +270,7 @@ export default function Assistant() {
         try {
           const form = new FormData();
           form.append('client_id', s.selectedClientId);
-          form.append('period', toBackendPeriod('November', s.financialYear));
+          form.append('period', period);
           form.append('financial_year', s.financialYear);
           form.append('file', fileToUpload, fileToUpload.name);
           const up = await apiUpload<{ document?: Record<string, unknown>; canonical_status?: string; flags?: Array<{ message?: string }> }>(
@@ -294,7 +302,7 @@ export default function Assistant() {
             method: 'POST',
             body: JSON.stringify({
               client_id: s.selectedClientId,
-              period: toBackendPeriod('November', s.financialYear),
+              period: period,
               question: q,
               history: updatedHistory.slice(-6).map(m => ({ role: m.role, text: m.text })),
               attached_document_id: uploadedDocId,
@@ -310,14 +318,16 @@ export default function Assistant() {
               citations: chat.citations,
               source:
                 chat.mode === 'live_gemini'
-                  ? 'Google Gemini 3.5 Flash • Grounded'
+                  ? 'Google Gemini • live'
                   : chat.mode === 'live_ai'
                     ? 'AI Gateway'
-                    : 'CA360 Trained Knowledge + SQLite RAG',
+                    : 'Rule-based fallback',
             };
           }
-        } catch {
-          // fall back cleanly below
+          if (!reply) throw new Error('No answer received');
+        } catch (err) {
+          reply = { id: 'error' + Date.now(), role: 'assistant', at: new Date().toISOString(),
+            text: err instanceof Error ? err.message : 'Assistant unavailable', source: 'Request failed' };
         }
       }
 
@@ -327,7 +337,7 @@ export default function Assistant() {
           recon,
           docs: s.documents.filter(d => d.clientId === s.selectedClientId).map(d => ({ category: d.category, status: d.status, fileName: d.fileName })),
           missingDocs: getMissing(s, client?.id ?? ''),
-          tasks: s.tasks,
+          tasks: s.tasks.filter(t => t.clientId === s.selectedClientId),
           audit: s.auditFindings,
         });
         reply = {
@@ -343,11 +353,11 @@ export default function Assistant() {
       const latestConv = useStore.getState().conversations.find(c => c.id === conv.id);
       s.updateConversation(conv.id, { messages: [...(latestConv?.messages ?? []), reply] });
       setBusy(false);
-      if (useStore.getState().voiceAutoPlay) {
+      if (useStore.getState().voiceAutoPlay && useStore.getState().selectedClientId === conv.clientId && toBackendPeriod(useStore.getState().taxMonth, useStore.getState().financialYear) === period) {
         await speak(reply.id, reply.text);
       }
     },
-    [attachedFile, busy, client, conv, recon, s, speak, stopSpeaking],
+    [attachedFile, busy, client, conv, recon, s, speak, stopSpeaking, period],
   );
 
   const startListening = useCallback(() => {

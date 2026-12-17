@@ -555,3 +555,24 @@ def reset_demo(body: DemoResetRequest):
     db.init_db(force_seed=True)
     db.add_audit_log("global", "Demo Loader", "Reset workspace to initial synthetic demonstration state", "PASSED (Demo Reset)")
     return {"reset": True, "status": "ok"}
+
+
+class FindingNote(BaseModel):
+    client_id: str
+    period: str
+    note: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/api/findings/{finding_id}/notes")
+def save_finding_note(finding_id: str, body: FindingNote):
+    db.ensure_initialized()
+    if not body.note.strip():
+        raise HTTPException(422, "Enter a note.")
+    with db.transaction() as conn:
+        finding = db.get_finding(finding_id, conn=conn)
+        if not finding or finding["client_id"] != body.client_id or finding["period"] != body.period:
+            raise HTTPException(404, "Finding unavailable for this client and period.")
+        action = f"Reviewer note on {finding['invoice_id']} ({body.period}, {finding_id}): {body.note.strip()}"
+        if not conn.execute("SELECT 1 FROM audit_logs WHERE client_id=? AND action=?", (body.client_id, action)).fetchone():
+            db.add_audit_log(body.client_id, "Demo reviewer", action, related_record_id=finding_id, conn=conn)
+    return {"saved": True}

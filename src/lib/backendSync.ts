@@ -32,6 +32,19 @@ const MONTH_TO_NUM: Record<string, string> = {
   december: '12',
 };
 
+function dbTime(value: unknown) {
+  const t = String(value ?? new Date().toISOString());
+  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(t) ? t.replace(' ', 'T') + 'Z' : t;
+}
+
+export function displayPeriod(value: string) {
+  if (!/^\d{4}-\d{2}$/.test(value)) return value;
+  const [year, month] = value.split('-').map(Number);
+  const fy = month < 4 ? year - 1 : year;
+  const name = new Date(year, month - 1, 1).toLocaleDateString('en-IN', {month:'long'});
+  return `${name} ${year} (FY ${fy}-${String(fy + 1).slice(-2)})`;
+}
+
 export function toBackendPeriod(monthName: string, financialYear: string): string {
   const m = MONTH_TO_NUM[monthName.trim().toLowerCase()];
   if (!m) return `${monthName} ${financialYear}`;
@@ -140,7 +153,7 @@ export function mapTaskFromBackend(raw: Record<string, unknown>): Task {
   const priority: TaskPriority = prioRaw === 'high' || prioRaw === 'critical' ? 'High' : prioRaw === 'low' ? 'Low' : 'Medium';
   return {
     id: String(raw.id ?? ''),
-    title: String(raw.title ?? ''),
+    title: (String(raw.related_finding_id ?? '').startsWith('f-seed-') ? '[Seed example] ' : '') + String(raw.title ?? ''),
     clientId: raw.client_id ? String(raw.client_id) : null,
     description: String(raw.description ?? ''),
     priority,
@@ -165,13 +178,13 @@ export function mapReviewFromBackend(raw: Record<string, unknown>): ReviewItem {
   return {
     id: String(raw.id ?? ''),
     clientId: String(raw.client_id ?? 'c1'),
-    finding: String(raw.proposed_action ?? raw.action_type ?? raw.category ?? 'CA Review Item'),
+    finding: (raw.id === 'rev-1' ? '[Seed example] ' : '') + String(raw.proposed_action ?? raw.action_type ?? raw.category ?? 'CA Review Item'),
     evidence: String(raw.evidence ?? raw.evidence_ref ?? ''),
     recommendation: String(raw.draft_content ?? ''),
     proposedAction: String(raw.proposed_action ?? raw.action_type ?? ''),
     status: mapReviewStatusFromBackend(String(raw.status ?? '')),
     reviewerComment: String(raw.reviewer_comments ?? (raw.reviewed_by ? `Reviewed by ${raw.reviewed_by}` : '')),
-    updatedAt: String(raw.updated_at ?? raw.reviewed_at ?? raw.created_at ?? new Date().toISOString()),
+    updatedAt: dbTime(raw.updated_at ?? raw.reviewed_at ?? raw.created_at ?? new Date().toISOString()),
     findingKey: raw.finding_id ? String(raw.finding_id) : undefined,
   };
 }
@@ -190,7 +203,7 @@ export function mapActivityFromBackend(raw: Record<string, unknown>): ActivityEv
           : 'check';
   return {
     id: String(raw.event_id ?? raw.id ?? Math.random()),
-    at: String(raw.timestamp ?? raw.created_at ?? new Date().toISOString()),
+    at: dbTime(raw.timestamp ?? raw.created_at ?? new Date().toISOString()),
     kind,
     message: action,
     clientId: raw.client_id ? String(raw.client_id) : null,
@@ -236,16 +249,22 @@ export function mapReconFromBackend(
       status = 'Value Mismatch';
       mismatches += 1;
     }
-    const fMatch = findingByInv.get(inv);
+    const fMatch = r.finding_id
+      ? rawFindings.find(f => f.finding_id === r.finding_id)
+      : r.finding_id === undefined ? findingByInv.get(inv) : undefined;
+    const rowsFor = (value: unknown) => Array.isArray(value) ? value.filter(n => Number.isInteger(n) && n > 0) : [];
     const booksPaise = r.books === null || r.books === undefined ? null : Math.round(Number(r.books) * 100);
     const g2bPaise = r.gstr_2b === null || r.gstr_2b === undefined ? null : Math.round(Number(r.gstr_2b) * 100);
     const diffPaise = Math.round(Number(r.difference ?? 0) * 100);
 
     return {
-      id: `${inv || 'row'}-${idx}`,
+      id: String(r.finding_id ?? `${rec.id}-${idx}`),
+      findingId: r.finding_id ? String(r.finding_id) : undefined,
+      sourceRowsBooks: rowsFor(r.books_rows),
+      sourceRows2b: rowsFor(r.gstr2b_rows),
       invoiceId: inv,
       supplier: String(r.supplier ?? ''),
-      supplierGstin: '',
+      supplierGstin: String(r.supplier_id ?? ''),
       booksValue: booksPaise,
       gstr2bValue: g2bPaise,
       difference: diffPaise,
@@ -254,8 +273,8 @@ export function mapReconFromBackend(
       recommendedAction: String(
         fMatch?.recommended_action ?? (status === 'Matched' ? 'No action required.' : 'Verify invoice and submit for CA review.'),
       ),
-      sourceBooks,
-      source2b,
+      sourceBooks: String(r.books_file ?? sourceBooks),
+      source2b: String(r.gstr2b_file ?? source2b),
     };
   });
 
@@ -266,7 +285,7 @@ export function mapReconFromBackend(
   return {
     ranAt: String(rec.created_at ?? new Date().toISOString()),
     clientId: String(rec.client_id ?? 'c1'),
-    period: String(rec.period ?? ''),
+    period: displayPeriod(String(rec.period ?? '')),
     rows,
     totals: {
       booksTotal,

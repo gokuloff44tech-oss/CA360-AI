@@ -8,6 +8,7 @@ const CATEGORIES = ['GST', 'Income Tax', 'Corporate Law', 'ICAI', 'Accounting St
 const AUTHORITIES = ['GST Portal', 'CBIC', 'Income Tax Department', 'MCA', 'ICAI'];
 
 const SOURCES = [
+  { name: 'GST Portal • IMS FAQs', url: 'https://tutorial.gst.gov.in/downloads/news/final_faqs_on_ims_22_09_2024.pdf', desc: 'Historical FAQ from September 2024. Check later updates for the selected period.' },
   { name: 'GST Portal', url: 'https://www.gst.gov.in', desc: 'Goods and Services Tax portal — returns, notices and taxpayer services.' },
   { name: 'CBIC', url: 'https://cbic-gst.gov.in', desc: 'Central Board of Indirect Taxes & Customs — circulars and notifications.' },
   { name: 'Income Tax Department', url: 'https://www.incometax.gov.in', desc: 'e-Filing portal, notifications and taxpayer information.' },
@@ -76,17 +77,17 @@ export default function Regulatory() {
           {filtered.map(r => (
             <div key={r.id} className="card p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="green">{r.verificationStatus}</Badge>
+                <Badge tone="blue">{r.verificationStatus}</Badge>
                 <Badge tone="blue">{r.issuingAuthority}</Badge>
                 <span className="text-[12px] font-semibold text-ink-700 dark:text-ink-200">{r.referenceNumber}</span>
-                <span className="ml-auto text-[11.5px] text-ink-500">Effective: {r.effectiveDate || 'Active'}</span>
+                <span className="ml-auto text-[11.5px] text-ink-500">Effective: {r.effectiveDate || 'Unknown'}</span>
               </div>
               <h3 className="mt-2 text-[14.5px] font-semibold text-ink-900 dark:text-white">{r.title}</h3>
               <p className="mt-1 text-[12.5px] text-ink-600 dark:text-ink-300">{r.passage}</p>
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-ink-500">
                 <span>Provision: {r.provision} • Published: {r.publicationDate || '—'}</span>
                 <a href={r.url} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline inline-flex items-center gap-1">
-                  Official Source <ExternalLink size={12} />
+                  Source link <ExternalLink size={12} />
                 </a>
               </div>
             </div>

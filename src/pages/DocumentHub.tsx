@@ -64,7 +64,7 @@ export default function DocumentHub() {
 
     if (s.backendOnline) {
       try {
-        const backendPeriod = toBackendPeriod('November', s.financialYear);
+        const backendPeriod = toBackendPeriod(s.taxMonth, s.financialYear);
         const backendCategory = CATEGORY_TO_BACKEND[category];
         for (let i = 0; i < valid.length; i += 1) {
           const st = valid[i];
@@ -78,7 +78,8 @@ export default function DocumentHub() {
             '/api/documents/upload',
             form,
           );
-          if (resp?.document) {
+          if (!resp?.document) throw new Error('No saved document returned.');
+          if (resp.document) {
             const mapped = mapDocFromBackend(
               { ...resp.document, canonical_status: resp.canonical_status, flags: resp.flags },
               s.financialYear,
@@ -95,7 +96,10 @@ export default function DocumentHub() {
         setStaged([]);
         return;
       } catch (err) {
-        s.logActivity('upload', `Backend upload failed (${(err as Error).message}); stored locally in fallback mode.`, s.selectedClientId);
+        setUploading(false);
+        setUploadPct(0);
+        window.alert('Upload interrupted. Check received files before retrying. ' + (err as Error).message);
+        return;
       }
     }
 
@@ -165,13 +169,13 @@ export default function DocumentHub() {
     setFollowUpOpen(true);
     if (s.backendOnline) {
       try {
-        const res = await apiCall<{ draft?: string }>('/api/assistant/followup', {
+        const res = await apiCall<{ draft?: string; mode?: string }>('/api/assistant/followup', {
           method: 'POST',
-          body: JSON.stringify({ client_id: s.selectedClientId, period: toBackendPeriod('November', s.financialYear) }),
+          body: JSON.stringify({ client_id: s.selectedClientId, period: toBackendPeriod(s.taxMonth, s.financialYear) }),
         });
-        if (res?.draft) setDraft(res.draft);
+        if (res?.draft) setDraft('[Draft for CA review • ' + (res.mode === 'live_ai' ? 'AI service' : 'rule-based fallback') + ']\n' + res.draft);
       } catch {
-        // retain fallback draft
+        setDraft('[Backend draft unavailable • local checklist only]\n' + fallbackDraft);
       }
     }
   };
@@ -188,7 +192,7 @@ export default function DocumentHub() {
       <PageHeader
         title="Document Hub"
         subtitle={`Upload, categorise and verify documents for ${client?.name ?? 'the selected client'} — FY ${s.financialYear}. CSV files are parsed in the browser; other formats require backend OCR.`}
-        actions={<button className="btn-secondary" onClick={loadSampleDocs}><FileSpreadsheet size={15} /> Load Sample Documents</button>}
+        actions={!s.backendOnline && <button className="btn-secondary" onClick={loadSampleDocs}><FileSpreadsheet size={15} /> Load Sample Documents</button>}
       />
 
       <div className="grid lg:grid-cols-3 gap-4">

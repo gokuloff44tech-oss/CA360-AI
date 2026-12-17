@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -45,16 +45,25 @@ def build_report_payload(client_id: str, report_type: str, period: Optional[str]
     if not client:
         raise ValueError("Client not found")
     target_period = period or client["financial_period"]
-    docs = db.list_documents(client_id=client_id, period=target_period)
+    # Legacy demo records use abbreviated months, newer imports use YYYY-MM.
+    periods = {target_period}
+    for pattern in ("%Y-%m", "%b %Y", "%B %Y"):
+        try:
+            month = datetime.strptime(target_period, pattern)
+            periods.update(month.strftime(fmt) for fmt in ("%Y-%m", "%b %Y", "%B %Y"))
+            break
+        except ValueError:
+            continue
+    docs = [d for d in db.list_documents(client_id=client_id) if d.get("period") in periods]
     recs = db.list_reconciliation_runs(client_id=client_id, period=target_period)
     latest_rec = recs[0] if recs else None
     findings = db.list_findings(client_id=client_id, period=target_period)
     missing_summary = db.get_missing_documents_summary(client_id, period=target_period)
     tasks = db.list_tasks(client_id=client_id)
-    reviews = db.list_reviews(client_id=client_id)
+    reviews = [r for r in db.list_reviews(client_id=client_id) if r.get("period") in periods]
     approvals = db.list_approvals(client_id=client_id)
 
-    generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    generated_at = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d %H:%M:%S IST")
     source_docs = [{"document_id": d["id"], "filename": d["filename"], "status": d["status"]} for d in docs]
 
     summary_section: Dict[str, Any] = {
@@ -154,75 +163,95 @@ def render_report_csv(payload: Dict[str, Any]) -> bytes:
 
 
 def render_report_pdf(payload: Dict[str, Any]) -> bytes:
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
-    from reportlab.pdfgen import canvas
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, LongTable, Paragraph, Spacer, TableStyle
 
     buf = io.BytesIO()
-    pdf = canvas.Canvas(buf, pagesize=A4)
-    client = payload["client"]
-    data = payload["data"]
-    y = 805
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=36, rightMargin=36,
+                            topMargin=64, bottomMargin=56, title="CA360 AI Working Paper")
+    navy = colors.HexColor("#0B1739")
+    story = []
 
-    def draw_line(text: str, font: str = "Helvetica", size: int = 10, step: int = 14) -> None:
-        nonlocal y
-        if y < 70:
-            pdf.setFont("Helvetica-Oblique", 8)
-            pdf.drawString(48, 36, REPORT_FOOTER)
-            pdf.showPage()
-            y = 805
-        pdf.setFont(font, size)
-        pdf.drawString(48, y, text[:105])
-        y -= step
+    def para(value, bold=False, size=9, color=navy):
+        text = escape(str(value).replace("₹", "INR ").replace("−", "-")).replace("\n", "<br/>")
+        return Paragraph(text, ParagraphStyle("body", fontName="Helvetica-Bold" if bold else "Helvetica",
+                                             fontSize=size, leading=size+4, textColor=color))
 
-    draw_line(f"CA360 AI Working Paper - {payload['report_type']}", "Helvetica-Bold", 13, 18)
-    draw_line(f"Client: {client['name']} ({client['id']}) | Period: {payload['period']} | Generated: {payload['generated_at']}")
-    draw_line(f"Source Documents: {len(payload['source_documents'])} | Readiness: {client['readiness_score']}% ({client['status']})", step=20)
+    def line(value, bold=False, size=10):
+        story.extend([para(value, bold, size), Spacer(1, 6)])
 
-    rtype = payload["report_type"]
-    if rtype == "GST_RECONCILIATION":
-        rec = data.get("reconciliation")
-        if rec:
-            draw_line(
-                f"Totals: Books {data['books_total_formatted']} | GSTR-2B {data['gstr2b_total_formatted']} | Gap {data['variance_formatted']}",
-                "Helvetica-Bold",
-                10,
-                16,
-            )
-            for row in data.get("rows", [])[:35]:
-                draw_line(
-                    f"- {row['invoice_no']} | {row['supplier']} | Books: {format_indian_currency(row.get('books'))} | 2B: {format_indian_currency(row.get('gstr_2b'))} | {row['status']}"
-                )
-        else:
-            draw_line("No reconciliation run recorded for this period.")
-    elif rtype == "MISSING_DOCUMENTS":
-        missing = data.get("missing_documents", [])
-        draw_line(f"Missing Documents ({len(missing)}):", "Helvetica-Bold", 10, 16)
-        for item in missing:
-            draw_line(f"- {item}")
-    elif rtype == "VERIFICATION_FINDINGS":
-        for f in data.get("findings", [])[:35]:
-            draw_line(f"- [{f['severity']}] {f['category']} ({f['invoice_id']}): {f['explanation']}")
-    elif rtype == "PENDING_TASKS":
-        for t in data.get("tasks", [])[:30]:
-            draw_line(f"- [{t['priority']}] {t['title']} ({t['status']}) - Due {t['due_date']}")
-    elif rtype == "REVIEW_SUMMARY":
-        for rev in data.get("reviews", [])[:25]:
-            draw_line(f"- {rev['id']} [{rev['status']}]: {rev['proposed_action']} | Comment: {rev['reviewer_comment'] or 'None'}")
-    else:
-        draw_line(f"Readiness Score: {data.get('readiness_score')}% | Status: {data.get('status')}")
+    def page(canvas, document):
+        canvas.setFillColor(navy)
+        canvas.setFont("Helvetica-Bold", 12)
+        canvas.drawString(42, 802, "CA360 AI    /    Working paper")
+        canvas.setFont("Helvetica", 9)
+        canvas.drawRightString(552, 802, "DEMO   /   SYNTHETIC DATA")
+        canvas.drawString(42, 30, REPORT_FOOTER)
+        canvas.drawRightString(552, 30, f"Page {document.page}")
+
+    client, data = payload["client"], payload["data"]
+    period = payload["period"]
+    try:
+        dt = datetime.strptime(period, "%Y-%m")
+        fy = dt.year - int(dt.month < 4)
+        period = f"{dt:%B %Y} (FY {fy}-{str(fy+1)[2:]})"
+    except (ValueError, TypeError):
+        pass
+    line(payload["report_type"].replace("_", " "), True, 16)
+    line(f"{client['name']} ({client['id']}) | {period}", True, 11)
+    line(f"Generated {payload['generated_at']}")
+    rec = data.get("reconciliation")
+    if rec:
+        line(f"Books {data['books_total_formatted']}   |   GSTR-2B {data['gstr2b_total_formatted']}   |   Gap {data['variance_formatted']}", True)
+        line(f"Matched: {rec['matched_count']}   |   Exceptions: {rec['exception_count']}")
+        rows = [[para(h, True, 9, colors.white) for h in ("Invoice", "Supplier", "Books", "GSTR-2B", "Difference", "Status")]]
+        sources = set()
+        for r in data["rows"]:
+            evidence = []
+            for key, label in (("books", "Books"), ("gstr2b", "2B")):
+                name = r.get(key + "_file")
+                if name:
+                    sources.add(name)
+                if r.get(key + "_rows"):
+                    evidence.append(f"{label} row " + ", ".join(map(str, r[key + "_rows"])))
+            cells = ["\n".join([r["invoice_no"], *evidence]), r["supplier"],
+                     format_indian_currency(r.get("books")), format_indian_currency(r.get("gstr_2b")),
+                     format_indian_currency(r.get("difference")), r["status"]]
+            rows.append([para(v, size=8) for v in cells])
+        table = LongTable(rows, colWidths=[80,85,84,84,82,95], repeatRows=1, splitInRow=1)
+        table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),navy),
+            ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#EFF4FB")]),
+            ("VALIGN",(0,0),(-1,-1),"TOP"),("BOTTOMPADDING",(0,0),(-1,-1),7)]))
+        story.extend([table, Spacer(1,12)])
+        line("Reconciliation source files: " + (", ".join(sorted(sources)) or "Names unavailable"))
+        line("Differences compare supplied taxable values only. They do not establish tax loss or credit eligibility.")
+    elif payload["report_type"] == "GST_RECONCILIATION":
+        line("No reconciliation recorded for this period.")
+    elif payload["report_type"] == "VERIFICATION_FINDINGS":
+        for f in data.get("findings", []):
+            line(f"[{f['severity']}] {f['category']} ({f['invoice_id']}): {f['explanation']}")
+    elif payload["report_type"] == "PENDING_TASKS":
+        for t in data.get("tasks", []):
+            line(f"[{t['priority']}] {t['title']} ({t['status']}) - Due {t['due_date']}")
+    elif payload["report_type"] != "REVIEW_SUMMARY":
+        if "readiness_score" in data:
+            line(f"Workspace readiness: {data['readiness_score']}% | {data.get('status')}")
+        line(f"Missing documents: {len(data.get('missing_documents', []))}", True)
         for item in data.get("missing_documents", []):
-            draw_line(f"- Missing: {item}")
-
+            line(item)
+    line(f"Registered documents for this period: {len(payload['source_documents'])}", True)
+    for item in payload["source_documents"]:
+        line(f"{item['filename']} ({item['status']})")
     if payload.get("reviews"):
-        y -= 8
-        draw_line("Reviewer Comments & Status:", "Helvetica-Bold", 10, 14)
-        for rev in payload["reviews"][:5]:
-            draw_line(f"- {rev['id']}: {rev['status']} ({rev['reviewer_comment'] or 'No comment'})")
-
-    pdf.setFont("Helvetica-Oblique", 8)
-    pdf.drawString(48, 36, REPORT_FOOTER)
-    pdf.save()
-    buf.seek(0)
+        line("Reviewer comments and status", True, 12)
+        for rev in payload["reviews"]:
+            line(f"{rev['id']} | {rev['status']} | {rev.get('updated_at', '')} UTC", True)
+            line(rev.get("proposed_action", ""))
+            line(rev.get("reviewer_comment") or "No comment recorded")
+    doc.build(story, onFirstPage=page, onLaterPages=page)
     return buf.getvalue()
 
 

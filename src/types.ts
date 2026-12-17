@@ -93,6 +93,9 @@ export interface ReconException {
   reason: string;
   recommendedAction: string;
   sourceBooks?: string;
+  sourceRowsBooks?: number[];
+  sourceRows2b?: number[];
+  findingId?: string;
   sourceRowBooks?: number;
   source2b?: string;
   sourceRow2b?: number;

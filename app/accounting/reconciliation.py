@@ -111,6 +111,7 @@ def reconcile_gst_records(
         if not inv_raw or row_err:
             invalid_rows.append(
                 {
+                    "side": "books_rows",
                     "invoice_no": inv_raw or f"(ROW-{idx})",
                     "supplier": row.get("supplier_name", ""),
                     "supplier_id": _extract_supplier_id(row),
@@ -136,6 +137,7 @@ def reconcile_gst_records(
         if not inv_raw or row_err:
             invalid_rows.append(
                 {
+                    "side": "gstr2b_rows",
                     "invoice_no": inv_raw or f"(2B-ROW-{idx})",
                     "supplier": row.get("supplier_name", ""),
                     "supplier_id": _extract_supplier_id(row),
@@ -195,9 +197,13 @@ def reconcile_gst_records(
                 "recommended_action": "Correct invalid invoice field in source register before re-running.",
             }
         )
+        result_rows[-1]["finding_id"] = findings[-1]["finding_id"]
+        result_rows[-1][inv_row["side"]] = [inv_row["source_row"]]
+        result_rows[-1]["supplier_id"] = inv_row["supplier_id"]
         diff_notes.append(f"invalid record on {inv_row['invoice_no']}")
 
     for key in all_keys:
+        before = len(findings)
         b_entries = books_groups.get(key, [])
         g_entries = g2b_groups.get(key, [])
 
@@ -365,6 +371,10 @@ def reconcile_gst_records(
         result_rows.append(
             {
                 "invoice_no": display_inv,
+                "supplier_id": sup_id,
+                "finding_id": findings[before]["finding_id"] if len(findings) > before else None,
+                "books_rows": [r.get("source_row_number") for r, _ in b_entries],
+                "gstr2b_rows": [r.get("source_row_number") for r, _ in g_entries],
                 "supplier": supplier,
                 "books": b_val,
                 "gstr_2b": g_val,

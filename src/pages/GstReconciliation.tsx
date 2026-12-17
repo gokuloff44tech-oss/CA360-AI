@@ -10,19 +10,27 @@ import {
   answerQuestion, fmtRupees, fmtRupeesShort, parseReconCsv, runReconciliation,
   sampleGstr2bCsv, samplePurchaseCsv,
 } from '@/lib/recon';
-import { mapReconFromBackend, toBackendPeriod } from '@/lib/backendSync';
-import { apiUpload, downloadCsv, parseCsvText } from '@/lib/service';
+import { displayPeriod, mapReconFromBackend, toBackendPeriod } from '@/lib/backendSync';
+import { apiCall, apiUpload, downloadCsv, exportRows, parseCsvText } from '@/lib/service';
 import { draftKey, useStore } from '@/store/useStore';
 
 const STEPS = ['Validating records', 'Matching invoices', 'Checking differences', 'Preparing findings'];
 
 export default function GstReconciliation() {
+  const scope = useStore(s => [s.selectedClientId, s.financialYear, s.taxMonth].join('|'));
+  return <ScopedReconciliation key={scope} />;
+}
+
+function ScopedReconciliation() {
   const s = useStore();
   const client = s.clients.find(c => c.id === s.selectedClientId) ?? null;
-  const [period, setPeriod] = useState('November');
+  const period = s.taxMonth;
+  const setPeriod = s.setTaxMonth;
   const [running, setRunning] = useState(false);
   const [stepIdx, setStepIdx] = useState(-1);
   const [selected, setSelected] = useState<ReconException | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
   const [reviewerNote, setReviewerNote] = useState('');
   const [csvError, setCsvError] = useState('');
   const [customBooks, setCustomBooks] = useState<string | null>(null);
@@ -30,17 +38,17 @@ export default function GstReconciliation() {
   const [booksFile, setBooksFile] = useState('');
   const [file2b, setFile2b] = useState('');
 
-  const key = draftKey(s.selectedClientId, s.financialYear);
+  const key = draftKey(s.selectedClientId, toBackendPeriod(s.taxMonth, s.financialYear));
   const result = s.reconResults[key] ?? null;
   const hasDraft = !!s.reconDrafts[key];
 
   const exceptions = useMemo(() => result?.rows ?? [], [result]);
 
   const loadSample = () => {
-    setCustomBooks(samplePurchaseCsv);
-    setCustom2b(sampleGstr2bCsv);
-    setBooksFile('purchase_register.csv');
-    setFile2b('gstr2b_nov2026.csv');
+    setCustomBooks(null);
+    setCustom2b(null);
+    setBooksFile('');
+    setFile2b('');
     setCsvError('');
     s.setReconDraft(key, { books: [], b2b: [], sourceBooks: 'purchase_register.csv', source2b: 'gstr2b_nov2026.csv' });
     s.logActivity('check', `GST sample data loaded for ${client?.name ?? 'client'} — ${period} ${s.financialYear}.`, s.selectedClientId);
@@ -67,6 +75,10 @@ export default function GstReconciliation() {
   };
 
   const run = async () => {
+    if ((customBooks === null) !== (custom2b === null)) {
+      setCsvError('Choose both CSV files to avoid mixing your upload with demo records.');
+      return;
+    }
     const booksText = customBooks ?? samplePurchaseCsv;
     const b2bText = custom2b ?? sampleGstr2bCsv;
     setRunning(true); setCsvError('');
@@ -88,13 +100,14 @@ export default function GstReconciliation() {
           setStepIdx(3);
           const mapped = mapReconFromBackend(resp.reconciliation, booksFile || 'purchase_register.csv', file2b || 'gstr2b.csv');
           mapped.clientId = s.selectedClientId;
-          mapped.period = `${period} ${s.financialYear}`;
+          mapped.period = displayPeriod(toBackendPeriod(period, s.financialYear));
           s.setReconResult(key, mapped);
           await s.syncWorkspace();
           setRunning(false);
           setStepIdx(-1);
           return;
         }
+        throw new Error('No reconciliation result returned. Check the API.');
       } catch (err) {
         setCsvError((err as Error).message);
         setRunning(false);
@@ -118,7 +131,7 @@ export default function GstReconciliation() {
     }
     const res = runReconciliation({ books, b2b, sourceBooks: booksFile || 'purchase_register.csv', source2b: file2b || 'gstr2b_nov2026.csv' });
     res.clientId = s.selectedClientId;
-    res.period = `${period} ${s.financialYear}`;
+    res.period = displayPeriod(toBackendPeriod(period, s.financialYear));
     s.setReconResult(key, res);
     s.logActivity('check', `GST reconciliation completed for ${client?.name ?? 'client'} — ${period} ${s.financialYear}: ${res.totals.matched} matched, ${res.totals.mismatches} mismatches, ${res.totals.missingIn2b} missing in GSTR-2B.`, s.selectedClientId);
     setRunning(false);
@@ -127,11 +140,19 @@ export default function GstReconciliation() {
 
   const exportResults = () => {
     if (!result) return;
-    const header = 'Invoice,Supplier,Books Value,GSTR-2B Value,Difference,Status,Reason\n';
-    const rows = result.rows.map(r =>
-      [r.invoiceId, r.supplier, r.booksValue !== null ? r.booksValue / 100 : '', r.gstr2bValue !== null ? r.gstr2bValue / 100 : '', r.difference / 100, r.status, `"${r.reason}"`].join(','),
-    ).join('\n');
-    downloadCsv(`gst_reconciliation_${client?.name ?? 'client'}_${period}.csv`, header + rows);
+    const rows = result.rows.map(r => [
+      result.clientId, result.period, r.invoiceId, r.supplier, r.supplierGstin,
+      r.booksValue === null ? '' : r.booksValue / 100,
+      r.gstr2bValue === null ? '' : r.gstr2bValue / 100,
+      r.difference / 100, r.status, r.reason, r.findingId ?? '',
+      r.sourceBooks ?? '', r.sourceRowsBooks?.join(', ') || r.sourceRowBooks || '',
+      r.source2b ?? '', r.sourceRows2b?.join(', ') || r.sourceRow2b || '',
+    ]);
+    downloadCsv(`gst_reconciliation_${client?.name ?? 'client'}_${period}.csv`, exportRows([
+      ['Client ID','Period','Invoice','Supplier','Supplier ID','Books Value','GSTR-2B Value',
+       'Difference','Status','Reason','Finding ID','Books file','Books rows','2B file','2B rows'],
+      ...rows,
+    ]));
   };
 
   const t = result?.totals;
@@ -167,7 +188,9 @@ export default function GstReconciliation() {
               {TAX_PERIODS.map(p => <option key={p}>{p}</option>)}
             </select>
           </div>
-          <div className="flex-1" />
+          <div className="flex-1 text-xs" role="status">
+            {s.backendOnline ? 'Backend connected' : 'Local demo'} • {customBooks === null && custom2b === null ? 'Synthetic sample' : 'CSV upload'}
+          </div>
           <label className="btn-secondary cursor-pointer">
             <Upload size={15} /> Purchase register (CSV)
             <input type="file" accept=".csv" hidden onChange={handleCsv('books')} />
@@ -214,7 +237,7 @@ export default function GstReconciliation() {
             title={hasDraft ? 'Sample data ready' : 'No reconciliation for this period yet'}
             body={hasDraft
               ? 'The demo dataset (3 purchase invoices, 2 GSTR-2B records) is loaded. Press "Run Reconciliation" to compare records and surface exceptions.'
-              : 'Load the sample data or upload your own CSV files, then run the reconciliation. Comparisons are computed locally in integer paise.'}
+              : 'Load the sample data or upload your own CSV files, then run the reconciliation. Both files must belong to the selected client and period.'}
             action={
               <div className="flex gap-2">
                 {!hasDraft && <button className="btn-secondary" onClick={loadSample}><FileSpreadsheet size={15} /> Load Sample Data</button>}
@@ -282,7 +305,7 @@ export default function GstReconciliation() {
                 {exceptions.map(r => {
                   const state = s.gstExceptionStatus[r.id];
                   return (
-                    <tr key={r.id} className="row-hover cursor-pointer" onClick={() => { setSelected(r); setReviewerNote(''); }}>
+                    <tr key={r.id} className="row-hover cursor-pointer" onClick={() => { setNotice(''); setSelected(r); setReviewerNote(''); }}>
                       <td className="td font-semibold tabular text-ink-900 dark:text-white">{r.invoiceId}</td>
                       <td className="td text-ink-600 dark:text-ink-300">{r.supplier}</td>
                       <td className="td tabular text-right">{r.booksValue !== null ? fmtRupees(r.booksValue) : '—'}</td>
@@ -305,7 +328,7 @@ export default function GstReconciliation() {
       )}
 
       <Drawer
-        open={!!selected} onClose={() => setSelected(null)}
+        open={!!selected} onClose={() => { if (!saving) setSelected(null); }}
         title={selected ? `Exception — ${selected.invoiceId}` : ''}
         subtitle={selected ? `${client?.name} • ${result?.period ?? ''}` : ''}
         footer={
@@ -313,7 +336,7 @@ export default function GstReconciliation() {
             <>
               <button className="btn-secondary" onClick={() => { s.markException(selected.id, 'Evidence Requested'); s.logActivity('note', `Evidence requested for ${selected.invoiceId} (${client?.name}).`, s.selectedClientId); }}>Request Evidence</button>
               <button className="btn-secondary" onClick={() => {
-                const fk = `gst:${selected.id}`;
+                const fk = selected.findingId ?? `gst:${key}:${selected.id}`;
                 if (!s.tasks.some(x => x.findingKey === fk)) {
                   s.addTask({
                     title: `Follow up: ${selected.invoiceId} — ${selected.status}`,
@@ -329,7 +352,7 @@ export default function GstReconciliation() {
               }}>Create Follow-up Task</button>
               <button className="btn-primary" onClick={() => {
                 s.markException(selected.id, 'Sent for Review');
-                const fk = `gst:${selected.id}`;
+                const fk = selected.findingId ?? `gst:${key}:${selected.id}`;
                 if (!s.reviews.some(r => r.findingKey === fk)) {
                   s.addReview({
                     clientId: s.selectedClientId,
@@ -362,12 +385,12 @@ export default function GstReconciliation() {
               </div>
               <div className="grid grid-cols-3 px-3.5 py-2.5 tabular">
                 <span className="text-ink-900 dark:text-white">{selected.sourceBooks ?? '—'}</span>
-                <span className="text-right text-ink-500">{selected.sourceRowBooks ?? '—'}</span>
+                <span className="text-right text-ink-500">{(selected.sourceRowsBooks?.join(', ') || selected.sourceRowBooks) ?? '—'}</span>
                 <span className="text-right font-semibold text-ink-900 dark:text-white">{selected.booksValue !== null ? fmtRupees(selected.booksValue) : 'Missing'}</span>
               </div>
               <div className="grid grid-cols-3 px-3.5 py-2.5 tabular border-t border-ink-100 dark:border-navy-700">
                 <span className="text-ink-900 dark:text-white">{selected.source2b ?? '—'}</span>
-                <span className="text-right text-ink-500">{selected.sourceRow2b ?? '—'}</span>
+                <span className="text-right text-ink-500">{(selected.sourceRows2b?.join(', ') || selected.sourceRow2b) ?? '—'}</span>
                 <span className="text-right font-semibold text-ink-900 dark:text-white">{selected.gstr2bValue !== null ? fmtRupees(selected.gstr2bValue) : 'Missing'}</span>
               </div>
               <div className="grid grid-cols-3 px-3.5 py-2.5 tabular border-t border-ink-200 dark:border-navy-600 bg-ink-100/60 dark:bg-navy-700/50">
@@ -389,8 +412,29 @@ export default function GstReconciliation() {
             </div>
             <div>
               <label className="label">Reviewer notes</label>
-              <textarea className="input !h-20" placeholder="Add notes for the review file…" value={reviewerNote} onChange={e => setReviewerNote(e.target.value)} />
-              {reviewerNote && <button className="btn-secondary !h-8 !text-[12px] mt-2" onClick={() => { s.logActivity('note', `Reviewer note on ${selected.invoiceId}: ${reviewerNote}`, s.selectedClientId); setReviewerNote(''); }}>Save note to activity log</button>}
+              <textarea disabled={saving} maxLength={2000} className="input !h-20" placeholder="Add notes for the review file…" value={reviewerNote} onChange={e => setReviewerNote(e.target.value)} />
+              {notice && <p role="status">{notice}</p>}
+              {s.activity.filter(a => a.clientId === s.selectedClientId && selected.findingId && a.message.includes(', ' + selected.findingId + '):')).map(a => <p key={a.id}>{a.message}</p>)}
+              {reviewerNote.trim() && <button disabled={saving} className="btn-secondary !h-8 !text-[12px] mt-2" onClick={async () => {
+                setSaving(true);
+                try {
+                  if (s.backendOnline) {
+                    if (!selected.findingId) throw new Error('Select a saved finding to add a note.');
+                    const response = await apiCall<{saved:boolean}>(`/api/findings/${encodeURIComponent(selected.findingId)}/notes`, {
+                      method: 'POST', body: JSON.stringify({client_id:s.selectedClientId, period:toBackendPeriod(period,s.financialYear), note:reviewerNote})
+                    });
+                    if (!response?.saved) throw new Error('Note could not be saved.');
+                    await s.syncWorkspace();
+                    setNotice('Saved to activity log.');
+                  } else {
+                    s.logActivity('note', `Reviewer note on ${selected.invoiceId}: ${reviewerNote}`, s.selectedClientId);
+                    setNotice('Saved in local demo only.');
+                  }
+                  setReviewerNote('');
+                } catch (err) {
+                  setNotice(err instanceof Error ? err.message : 'Note could not be saved.');
+                } finally { setSaving(false); }
+              }}>Save note to activity log</button>}
             </div>
           </div>
         )}

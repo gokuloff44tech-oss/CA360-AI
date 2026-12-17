@@ -26,7 +26,7 @@ export default function ActivityLog() {
                 </span>
                 <p className="text-[13px] text-ink-900 dark:text-white">{a.message}</p>
                 <p className="text-[11px] text-ink-400 mt-0.5 tabular">
-                  {new Date(a.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                  {new Date(a.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', timeZoneName: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                   {a.clientId ? ` • ${s.clients.find(c => c.id === a.clientId)?.name ?? ''}` : ''}
                 </p>
               </li>

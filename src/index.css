@@ -86,6 +86,13 @@
 }
 
 @media print {
+  html, body, #root, #root .h-screen, #root main, #root .overflow-hidden, #root .overflow-y-auto {
+    height: auto !important; max-height: none !important; overflow: visible !important;
+  }
+  #root .h-screen, #root main { display: block !important; }
+  #root main { padding: 0 !important; }
+  tr { break-inside: avoid; }
+  thead { display: table-header-group; }
   .no-print { display: none !important; }
   body { background: white; }
 }
