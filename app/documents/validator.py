@@ -1,4 +1,4 @@
-"""Deterministic document validator for missing fields, period mismatch, and duplicates."""
+"""Deterministic document validator for missing fields, period mismatch, OCR gaps, and duplicates."""
 
 from __future__ import annotations
 
@@ -7,28 +7,41 @@ from typing import Any, Dict, List, Optional
 
 _MONTH_ALIASES = {
     "jan": "january",
+    "01": "january",
     "feb": "february",
+    "02": "february",
     "mar": "march",
+    "03": "march",
     "apr": "april",
+    "04": "april",
     "may": "may",
+    "05": "may",
     "jun": "june",
+    "06": "june",
     "jul": "july",
+    "07": "july",
     "aug": "august",
+    "08": "august",
     "sep": "september",
     "sept": "september",
+    "09": "september",
     "oct": "october",
+    "10": "october",
     "nov": "november",
+    "11": "november",
     "dec": "december",
+    "12": "december",
 }
 
 
 def _norm_invoice(inv: str) -> str:
-    return re.sub(r"[\s\-_/\\.]", "", (inv or "").strip().upper())
+    return re.sub(r"\s+", " ", (inv or "").strip().upper())
 
 
 def _normalize_period_tokens(period: str) -> str:
     tokens = re.findall(r"[a-z0-9]+", (period or "").lower())
-    return " ".join(_MONTH_ALIASES.get(t, t) for t in tokens)
+    mapped = [_MONTH_ALIASES.get(t, t) for t in tokens]
+    return " ".join(sorted(mapped))
 
 
 def _periods_match(row_period: str, expected_period: str) -> bool:
@@ -36,7 +49,7 @@ def _periods_match(row_period: str, expected_period: str) -> bool:
         return True
     norm_row = _normalize_period_tokens(row_period)
     norm_exp = _normalize_period_tokens(expected_period)
-    return norm_exp in norm_row or norm_row in norm_exp
+    return norm_exp == norm_row or norm_exp in norm_row or norm_row in norm_exp
 
 
 def validate_document(
@@ -53,6 +66,7 @@ def validate_document(
     size_bytes = extracted.get("file_size_bytes", 0)
     parse_error = extracted.get("parse_error")
     missing_columns = extracted.get("missing_columns") or []
+    dup_headers = extracted.get("duplicate_headers") or []
 
     if size_bytes < 25:
         flags.append(
@@ -69,6 +83,24 @@ def validate_document(
                 "severity": "error",
                 "code": "CORRUPT_OR_UNREADABLE_FILE",
                 "message": parse_error,
+            }
+        )
+
+    if extracted.get("ocr_required"):
+        flags.append(
+            {
+                "severity": "warning",
+                "code": "OCR_REQUIRED",
+                "message": "OCR required. Reliable text extraction is unavailable.",
+            }
+        )
+
+    if dup_headers:
+        flags.append(
+            {
+                "severity": "error",
+                "code": "DUPLICATE_HEADERS",
+                "message": f"Duplicate column header(s) detected: {', '.join(dup_headers)}.",
             }
         )
 
@@ -99,28 +131,34 @@ def validate_document(
             }
         )
 
-    seen_invoices: Dict[tuple[str, str], int] = {}
+    seen_invoices: Dict[tuple[str, str], Dict[str, Any]] = {}
     dup_invoices: List[str] = []
+    conflicting_duplicates: List[str] = []
     missing_field_rows: List[str] = []
     period_mismatches: List[str] = []
 
     for idx, r in enumerate(rows, start=1):
         inv = (r.get("invoice_no") or "").strip()
         norm_inv = _norm_invoice(inv)
-        sup_key = (r.get("supplier_gstin") or r.get("supplier_name") or "").strip().upper()
+        sup_key = (r.get("supplier_id") or r.get("supplier_gstin") or r.get("supplier_name") or "").strip().upper()
         if not inv:
             missing_field_rows.append(f"Row {idx}: missing invoice_no")
         else:
             key = (norm_inv, sup_key)
             if key in seen_invoices:
+                prev = seen_invoices[key]
                 dup_invoices.append(inv)
+                if prev.get("taxable_value_paise") != r.get("taxable_value_paise") or prev.get("invoice_date") != r.get("invoice_date"):
+                    conflicting_duplicates.append(inv)
             else:
-                seen_invoices[key] = idx
+                seen_invoices[key] = r
 
         if not r.get("invoice_date"):
             missing_field_rows.append(f"Row {idx} ({inv or 'unknown'}): missing invoice_date")
-        if not r.get("supplier_gstin"):
-            missing_field_rows.append(f"Row {idx} ({inv or 'unknown'}): missing supplier_gstin")
+        elif r.get("date_error"):
+            missing_field_rows.append(f"Row {idx} ({inv or 'unknown'}): {r['date_error']}")
+        if not sup_key:
+            missing_field_rows.append(f"Row {idx} ({inv or 'unknown'}): missing supplier_id/gstin")
         if r.get("value_error") or float(r.get("taxable_value") or 0) <= 0:
             missing_field_rows.append(
                 f"Row {idx} ({inv or 'unknown'}): {r.get('value_error') or 'invalid taxable_value'}"
@@ -136,6 +174,15 @@ def validate_document(
                 "severity": "error",
                 "code": "DUPLICATE_INVOICE",
                 "message": f"Duplicate invoice entries detected: {', '.join(sorted(set(dup_invoices)))}.",
+            }
+        )
+
+    if conflicting_duplicates:
+        flags.append(
+            {
+                "severity": "error",
+                "code": "CONFLICTING_DUPLICATE_INVOICE",
+                "message": f"Conflicting duplicate values/dates detected on: {', '.join(sorted(set(conflicting_duplicates)))}.",
             }
         )
 
@@ -156,11 +203,10 @@ def validate_document(
                 "message": f"Wrong period detected: {'; '.join(period_mismatches[:2])}.",
             }
         )
-    elif not rows and expected_period and not parse_error:
+    elif not rows and expected_period and not parse_error and not extracted.get("ocr_required"):
         norm_search = _normalize_period_tokens(fname + " " + raw_preview)
         norm_exp = _normalize_period_tokens(expected_period)
-        compact_exp = norm_exp.replace(" ", "")
-        if norm_exp not in norm_search and compact_exp not in norm_search.replace(" ", ""):
+        if norm_exp not in norm_search:
             flags.append(
                 {
                     "severity": "warning",
@@ -186,6 +232,7 @@ def validate_document(
         "status": status,
         "flags": flags,
         "duplicate_invoices": sorted(set(dup_invoices)),
+        "conflicting_duplicates": sorted(set(conflicting_duplicates)),
         "missing_fields": missing_field_rows,
         "period_mismatches": period_mismatches,
     }

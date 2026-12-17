@@ -51,7 +51,8 @@ def retrieve_provisions(
     # Detect explicit conflict / unsupported queries (for safe abstention)
     conflict_triggers = [
         "conflicting",
-        "crypto tax 2028",
+        "crypto",
+        "unverified",
         "future act 2029",
         "unverified rumor",
         "missing evidence",

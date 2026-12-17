@@ -1,10 +1,10 @@
-"""LLM & external AI microservice wrapper with deterministic grounded offline fallback."""
+"""AI Gateway & LLM wrapper with strict evidence grounding and deterministic fallback."""
 
 from __future__ import annotations
 
 import logging
 import os
-from typing import Dict
+from typing import Any, Dict, Optional, Tuple
 
 import httpx
 
@@ -19,29 +19,64 @@ def is_gemini_configured() -> bool:
     return bool(key and key != "your_gemini_api_key_here")
 
 
-def _call_external_ai_service(prompt: str) -> str:
+def check_ai_service_health() -> Dict[str, Any]:
+    """Check whether external AI microservice (default 127.0.0.1:8001) is reachable."""
     ai_url = get_ai_service_url()
     if not ai_url:
-        return ""
-    timeout = get_ai_timeout_seconds()
-    with httpx.Client(timeout=timeout) as client:
-        resp = client.post(f"{ai_url}/qa", json={"prompt": prompt})
-        resp.raise_for_status()
-        payload = resp.json()
-        if isinstance(payload, dict):
-            return str(payload.get("text") or payload.get("answer") or "").strip()
+        return {"configured": False, "reachable": False, "url": None, "status": "unconfigured"}
+    timeout = httpx.Timeout(min(get_ai_timeout_seconds(), 2.0), connect=0.25)
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.get(f"{ai_url}/health")
+            return {
+                "configured": True,
+                "reachable": resp.status_code == 200,
+                "url": ai_url,
+                "status": "connected" if resp.status_code == 200 else f"http_{resp.status_code}",
+            }
+    except Exception as exc:
+        return {
+            "configured": True,
+            "reachable": False,
+            "url": ai_url,
+            "status": f"unavailable ({type(exc).__name__})",
+        }
+
+
+def call_ai_gateway(endpoint: str, payload: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Call an endpoint on the external AI service with fast connect timeout and safe validation."""
+    ai_url = get_ai_service_url()
+    if not ai_url:
+        return None, "ai_unconfigured"
+    read_timeout = get_ai_timeout_seconds()
+    timeout = httpx.Timeout(read_timeout, connect=0.25)
+    path = endpoint if endpoint.startswith("/") else f"/{endpoint}"
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(f"{ai_url}{path}", json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+            if isinstance(data, dict):
+                return data, "live_ai"
+    except Exception as exc:
+        logger.warning("External AI service unavailable (%s); falling back safely.", type(exc).__name__)
+        return None, "ai_unavailable"
+    return None, "ai_invalid_response"
+
+
+def _call_external_ai_service(prompt: str) -> str:
+    data, status = call_ai_gateway("/qa", {"prompt": prompt})
+    if status == "live_ai" and data:
+        return str(data.get("text") or data.get("answer") or "").strip()
     return ""
 
 
 def generate_grounded_summary(prompt: str, fallback_text: str) -> Dict[str, str]:
     """Call configured AI service or Gemini; fall back safely to deterministic grounded text."""
     if get_ai_service_url():
-        try:
-            text = _call_external_ai_service(prompt)
-            if text:
-                return {"text": text, "model": "ai-microservice"}
-        except Exception as exc:
-            logger.warning("External AI service unavailable (%s); using deterministic fallback.", type(exc).__name__)
+        text = _call_external_ai_service(prompt)
+        if text:
+            return {"text": text, "model": "ai-microservice"}
 
     if not is_gemini_configured():
         return {"text": fallback_text, "model": "deterministic-grounded-fallback"}

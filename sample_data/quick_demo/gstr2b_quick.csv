@@ -1,0 +1,3 @@
+supplier_id,invoice_id,invoice_date,taxable_value
+SUP-A,INV-001,2026-11-01,10000.00
+SUP-B,INV-002,2026-11-02,7500.00

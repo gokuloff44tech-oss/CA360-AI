@@ -1,0 +1,17 @@
+{
+  "seed": 202611,
+  "purchase_register_rows": 105,
+  "unique_purchase_invoices": 100,
+  "gstr2b_unique_records": 92,
+  "matched": 86,
+  "mismatched": 6,
+  "missing_in_2b": 8,
+  "unique_reconciliation_exceptions": 14,
+  "additional_duplicate_rows": 5,
+  "missing_supporting_documents": 3,
+  "raw_purchase_total": "2615060.00",
+  "canonical_purchase_total": "2475417.00",
+  "gstr2b_total": "2263963.00",
+  "raw_difference": "351097.00",
+  "canonical_difference": "211454.00"
+}

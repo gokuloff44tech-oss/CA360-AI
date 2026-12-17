@@ -1,0 +1,6 @@
+document_name,category,required,status
+Purchase Register (2026-11),PURCHASE_REGISTER,true,PARSED
+GSTR-2B Export (2026-11),GSTR_2B,true,PARSED
+Sales Register (2026-11),SALES_REGISTER,true,MISSING
+Bank Statement (Nov 2026),BANK_STATEMENT,true,MISSING
+Supporting Invoices (Missing Batch),PURCHASE_INVOICE,true,MISSING
