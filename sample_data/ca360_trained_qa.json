@@ -1,0 +1,208 @@
+[
+  {
+    "id": "ca360_qa_01",
+    "category": "greeting",
+    "title": "Greeting",
+    "sample_questions_en": ["Hi", "Hello", "Hey", "Good morning", "Hi CA360", "Hello Ask CA360"],
+    "sample_questions_ta": ["வணக்கம்", "ஹலோ"],
+    "sample_questions_tanglish": ["Vanakkam", "Hi ca360", "Hello boss"],
+    "expected_answer_en": "Hello! I am **Ask CA360**, your AI-assisted Chartered Accountancy workspace copilot. I know the complete CA360 AI platform architecture, your live client GST reconciliations, missing documents, tasks, CA reviews, and verified Indian tax regulations. How can I help you today?",
+    "expected_answer_ta": "வணக்கம்! நான் **Ask CA360**. CA360 AI திட்டம், GST reconciliation, விடுபட்ட ஆவணங்கள், பணிகள், CA review மற்றும் இந்திய வரி விதிமுறைகள் குறித்து நான் உங்களுக்கு உதவ முடியும்.",
+    "keywords": ["hi", "hello", "hey", "vanakkam", "வணக்கம்", "ஹலோ"]
+  },
+  {
+    "id": "ca360_qa_02",
+    "category": "project_overview",
+    "title": "CA360 AI Project Overview",
+    "sample_questions_en": [
+      "What is CA360 AI?",
+      "Tell me about this project",
+      "Explain CA360 for HackNorth",
+      "How does CA360 help Chartered Accountants?",
+      "What problem does CA360 AI solve?"
+    ],
+    "sample_questions_ta": ["CA360 AI என்றால் என்ன?", "இந்த project பற்றி சொல்லுங்கள்"],
+    "sample_questions_tanglish": ["CA360 project enna pannum?", "Intha project pathi sollu", "HackNorth project explain pannu"],
+    "expected_answer_en": "**CA360 AI** (_One Workspace. Smarter CA Practice._) is built for **HackNorth 2026** to unify an Indian Chartered Accountant's workflow from **client onboarding -> document verification -> paise-exact GST reconciliation -> evidence-grounded AI Q&A -> task assignment -> human CA approval -> working paper exports**.\n\n- Eliminates manual CSV/Excel comparison and catches taxable value gaps plus missing GSTR-2B invoices.\n- Uses deterministic **integer paise / Decimal** math rather than floating point.\n- Enforces **Human-in-the-Loop approval** — AI never silently alters financial books or files returns.",
+    "expected_answer_ta": "**CA360 AI** (_One Workspace. Smarter CA Practice._) என்பது HackNorth 2026-க்காக உருவாக்கப்பட்ட இந்திய Chartered Accountant பணியிடமாகும்.\n\n- Purchase Register மற்றும் GSTR-2B கணக்குகளை **paise துல்லியத்துடன்** ஒப்பிடுகிறது.\n- விடுபட்ட ஆவணங்கள் மற்றும் duplicate invoice-களை கண்டறிகிறது.\n- அனைத்து பரிந்துரைகளும் மனித **CA-வின் இறுதி ஒப்புதலுக்குப்** பிறகே அங்கீகரிக்கப்படும்.",
+    "keywords": ["what is ca360", "about this project", "this project", "hacknorth", "product vision", "smarter ca practice", "problem", "project enna", "project pathi"]
+  },
+  {
+    "id": "ca360_qa_03",
+    "category": "architecture",
+    "title": "Technical Stack & Architecture",
+    "sample_questions_en": [
+      "What tech stack does CA360 use?",
+      "Explain the backend and frontend architecture",
+      "How are frontend and backend connected?",
+      "Which database and ports are used?"
+    ],
+    "sample_questions_ta": ["CA360 தொழில்நுட்பம் என்ன?"],
+    "sample_questions_tanglish": ["Tech stack enna?", "Architecture explain pannu", "Frontend backend eppadi connect aagudhu?"],
+    "expected_answer_en": "**CA360 AI Four-Layer Architecture**\n\n- **Frontend** (`http://localhost:5173`): React 18, TypeScript, Vite, Tailwind CSS, Zustand with live REST sync + offline demo fallback.\n- **Central Backend** (`http://127.0.0.1:8000`): Python 3.12, FastAPI, SQLAlchemy 2.x, Alembic migrations, SQLite (`12` normalized tables + foreign key enforcement, PostgreSQL-ready).\n- **Voice & AI Gateway** (`/api/assistant/tts` + port `8001` / Gemini): ElevenLabs voice synthesis, strict evidence-grounded prompt, deterministic fallback.\n- **Reporting**: Pandas, OpenPyXL, pypdf, ReportLab PDF working paper generator.",
+    "expected_answer_ta": "**CA360 AI தொழில்நுட்ப அமைப்பு**\n\n- **Frontend** (`5173`): React 18, TypeScript, Vite, Tailwind CSS.\n- **Backend** (`8000`): Python 3.12 FastAPI, SQLAlchemy 2.x, Alembic, SQLite (12 அட்டவணைகள்).\n- **Voice & AI**: ElevenLabs குரல் மற்றும் சான்று-அடிப்படையிலான AI gateway.",
+    "keywords": ["tech stack", "architecture", "fastapi", "sqlite", "sqlalchemy", "alembic", "react", "vite", "ports", "5173", "8000", "8001", "database"]
+  },
+  {
+    "id": "ca360_qa_04",
+    "category": "quick_demo_scenarios",
+    "title": "Quick Demo & Scenarios A / B / C",
+    "sample_questions_en": [
+      "Explain the quick demo dataset",
+      "Walk through Scenario A, B, and C",
+      "Why is there a 5500 gap for Kovai Precision?",
+      "Explain INV-001, INV-002 and INV-003"
+    ],
+    "sample_questions_ta": ["Quick demo கணக்குகளை விளக்குங்கள்"],
+    "sample_questions_tanglish": ["Quick demo scenario explain pannu", "5500 difference eppadi vandhudhu?"],
+    "expected_answer_en": "**Quick Demonstration — C001 Kovai Precision Components Pvt Ltd (`2026-11`)**\n\n- **Scenario A (Baseline)**: Purchase Register **INR 23,000.00** (`INV-001` `10,000` + `INV-002` `8,000` + `INV-003` `5,000`) vs GSTR-2B **INR 17,500.00** (`INV-001` `10,000` + `INV-002` `7,500`). Result: `1` matched (`INV-001`), `1` mismatch (`INV-002` difference `500.00`), `1` missing in 2B (`INV-003`), **`2` exceptions, gap INR `5,500.00`**.\n- **Scenario B**: Correct `INV-002` to `8,000.00` in GSTR-2B -> `2` matched, **`1` exception left (`INV-003`), gap INR `5,000.00`**.\n- **Scenario C**: Add `INV-003` (`5,000.00`) to GSTR-2B -> `3` matched, **`0` exceptions, gap INR `0.00`**.",
+    "expected_answer_ta": "**Quick Demo (Kovai Precision `2026-11`)**: Purchase Register **INR 23,000.00** vs GSTR-2B **INR 17,500.00**. `INV-001` Match; `INV-002` INR `500` வித்தியாசம்; `INV-003` (`5,000`) GSTR-2B-ல் இல்லை. மொத்த வித்தியாசம் **INR 5,500.00** (`2` exceptions).",
+    "keywords": ["scenario a", "scenario b", "scenario c", "quick demo", "23000", "17500", "5500", "inv-001", "inv-002", "inv-003"]
+  },
+  {
+    "id": "ca360_qa_05",
+    "category": "advanced_demo",
+    "title": "Advanced Synthetic Dataset Benchmark",
+    "sample_questions_en": [
+      "What is inside the advanced synthetic dataset?",
+      "Explain the 105 row dataset benchmark",
+      "How fast is the reconciliation engine?"
+    ],
+    "sample_questions_ta": ["Advanced 105 row dataset பற்றி கூறுங்கள்"],
+    "sample_questions_tanglish": ["Advanced demo details enna?", "Engine speed evlo?"],
+    "expected_answer_en": "**Advanced Deterministic Dataset (`sample_data/advanced_demo/`)**\n\n- **Size**: `105` Purchase Register rows (`100` unique invoices + `5` identical duplicates) vs `92` GSTR-2B records.\n- **Verified Outcomes**: `86` matched, `6` value mismatches, `8` missing in GSTR-2B (`14` unique reconciliation exceptions), `5` duplicate rows, plus `3` missing supporting checklist documents.\n- **Measured Engine Latency**: `3` invoices `0.11 ms`, `100` invoices `1.02 ms`, `500` invoices `4.88 ms`, `1,000` invoices `10.69 ms`.",
+    "expected_answer_ta": "**Advanced Dataset**: `105` Purchase Register வரிகள் (`5` duplicates உட்பட) vs `92` GSTR-2B வரிகள் -> `86` matched, `6` mismatches, `8` missing (`14` unique exceptions).",
+    "keywords": ["advanced demo", "advanced dataset", "105", "86", "benchmark", "latency", "performance", "1000 invoices", "speed"]
+  },
+  {
+    "id": "ca360_qa_06",
+    "category": "gst_reconciliation",
+    "title": "How GST Reconciliation Works",
+    "sample_questions_en": [
+      "How does GST reconciliation work?",
+      "Why does CA360 use integer paise?",
+      "How are invoices matched across suppliers?"
+    ],
+    "sample_questions_ta": ["GST reconciliation எப்படி வேலை செய்கிறது?"],
+    "sample_questions_tanglish": ["GST reconciliation eppadi work aagudhu?", "Paise calculation yen use panringa?"],
+    "expected_answer_en": "**Deterministic GST Reconciliation Engine**\n\n- Parses CSV and Excel registers using `Decimal` -> **integer paise** (`ROUND_HALF_UP`) so floating-point errors like `0.10 + 0.20` never occur.\n- Matches records using the composite key `(client_id, period, supplier_id, normalized_invoice_id)` — never by invoice amount alone, and always preserving punctuation (`INV/2026/001`).\n- Reports both **raw totals** and **canonical deduplicated totals** separately, without automatically classifying a difference as tax fraud.",
+    "expected_answer_ta": "**GST Reconciliation**: அனைத்து தொகையும் **integer paise**-ல் கணக்கிடப்படுகிறது. Supplier ID + Invoice ID அடிப்படையில் துல்லியமாக ஒப்பிட்டு raw மற்றும் canonical totals-ஐ பிரித்துக் காட்டுகிறது.",
+    "keywords": ["gst reconciliation", "paise", "decimal", "matching key", "supplier_id", "floating point", "how recon works"]
+  },
+  {
+    "id": "ca360_qa_07",
+    "category": "duplicate_detection",
+    "title": "4-Layer Duplicate Invoice Detection",
+    "sample_questions_en": [
+      "How does duplicate detection work?",
+      "What happens if two suppliers have the same invoice number?",
+      "Difference between identical and conflicting duplicates"
+    ],
+    "sample_questions_ta": ["Duplicate invoice எப்படி கண்டறியப்படுகிறது?"],
+    "sample_questions_tanglish": ["Duplicate detection eppadi panradhu?", "Same invoice number different supplier vandha enna aagum?"],
+    "expected_answer_en": "**4-Layer Duplicate Detection**\n\n- **Layer 1 (File SHA-256)**: Detects identical re-uploaded files so readiness is never inflated.\n- **Layer 2 (Identical Duplicate Rows)**: Same supplier + same invoice + same date/amount -> flagged `DUPLICATE_IN_BOOKS` without corrupting canonical totals.\n- **Layer 3 (Conflicting Duplicates)**: Same supplier + same invoice with different values/dates -> flagged `AMBIGUOUS_MATCH` for CA verification.\n- **Layer 4 (Cross-Supplier Isolation)**: `SUP-A / INV-001` and `SUP-B / INV-001` are **never** falsely treated as duplicates because matching scopes per `supplier_id`.",
+    "expected_answer_ta": "**4-அடுக்கு Duplicate கண்டறிதல்**: SHA-256 file hash, ஒரே value duplicate, முரண்பட்ட duplicate (`AMBIGUOUS_MATCH`), மற்றும் வெவ்வேறு supplier-கள் ஒரே invoice எண் வைத்திருந்தால் தவறாக duplicate என கருதாமல் பாதுகாக்கிறது.",
+    "keywords": ["duplicate", "sha-256", "sha256", "conflicting duplicate", "different supplier", "ambiguous_match", "4-layer", "four layer"]
+  },
+  {
+    "id": "ca360_qa_08",
+    "category": "documents_ocr",
+    "title": "Document Hub & Honest OCR Handling",
+    "sample_questions_en": [
+      "What files can I upload to Document Hub?",
+      "How do PDF and image uploads work?",
+      "Why does scanned PDF say OCR required?"
+    ],
+    "sample_questions_ta": ["என்னென்ன கோப்புகளை upload செய்யலாம்?", "PDF மற்றும் image upload எப்படி வேலை செய்கிறது?"],
+    "sample_questions_tanglish": ["Enna files upload pannalam?", "PDF scan pannadhuku enna kaatum?"],
+    "expected_answer_en": "**Document Intelligence & File Validation**\n\n- **Supported formats**: `CSV`, `XLSX/XLSM`, selectable-text `PDF`, `JPG`, `PNG` (up to `10 MB`).\n- **Header & period validation**: Handles UTF-8 BOM, frontend & backend header aliases, duplicate header errors, and row-level missing field reporting.\n- **Honest OCR boundary**: Scanned PDFs with no selectable text and images store safely and return _`\"OCR required. Reliable text extraction is unavailable.\"`_ rather than fabricating numbers.",
+    "expected_answer_ta": "**Document Hub**: `CSV`, `XLSX`, `PDF`, `JPG`, `PNG` (10 MB வரை) upload செய்யலாம். எழுத்துக்கள் இல்லாத scan PDF-களுக்கு போலியான தரவுகளை உருவாக்காமல் `'OCR required'` என நேர்மையாகக் காட்டும்.",
+    "keywords": ["document hub", "upload", "excel", "xlsx", "pdf", "ocr", "scanned", "image", "jpg", "png", "csv"]
+  },
+  {
+    "id": "ca360_qa_09",
+    "category": "verification_audit",
+    "title": "Rule-Based Audit & Verification Engine",
+    "sample_questions_en": [
+      "What checks does Audit & Verification run?",
+      "Does Audit replace a statutory CA audit?"
+    ],
+    "sample_questions_ta": ["Audit & Verification என்ன சோதனைகளை செய்கிறது?"],
+    "sample_questions_tanglish": ["Audit checks enna panradhu?", "Verification engine eppadi work aagum?"],
+    "expected_answer_en": "**Rule-Based Audit & Verification (`POST /api/verify`)**\n\n- Flags duplicate invoice identifiers, missing invoice IDs, missing supplier IDs, invalid/non-positive taxable values, invalid or missing dates, period conflicts, arithmetic inconsistencies (`taxable + cgst + sgst + igst != total`), and missing checklist documents.\n- Classifies severity (`LOW`, `MEDIUM`, `HIGH`) purely to help CA workflow prioritization.\n- _Important_: Outputs are pre-review working paper signals, never certified statutory audit conclusions.",
+    "expected_answer_ta": "**Verification Engine**: Duplicate, விடுபட்ட invoice/date/supplier, தவறான தொகை மற்றும் கணக்கு முரண்பாடுகளைச் சரிபார்க்கிறது. இது CA-க்கு உதவும் கருவி மட்டுமே; சட்டப்பூர்வ audit சான்றிதழ் அல்ல.",
+    "keywords": ["audit", "verification", "verify", "severity", "arithmetic", "rule-based", "statutory"]
+  },
+  {
+    "id": "ca360_qa_10",
+    "category": "human_review_workflow",
+    "title": "Human CA Review Queue & Approval Rules",
+    "sample_questions_en": [
+      "How does the CA review workflow work?",
+      "Can AI approve or file GST returns automatically?",
+      "Why is a comment required on reject?"
+    ],
+    "sample_questions_ta": ["CA Review மற்றும் ஒப்புதல் நடைமுறை எப்படி?"],
+    "sample_questions_tanglish": ["Review queue eppadi work aagum?", "AI auto-approve pannuma?"],
+    "expected_answer_en": "**Human-in-the-Loop CA Review Workflow (`/api/reviews`)**\n\n- **5 Controlled Actions**: `SUBMIT_FOR_REVIEW`, `APPROVE_DRAFT`, `REJECT`, `REQUEST_MORE_EVIDENCE`, and `RETURN_FOR_CORRECTION`.\n- Rejecting a finding **strictly requires a reviewer comment** (`HTTP 400` if blank), invalid transitions are blocked, and every decision is appended to `review_decisions` history.\n- **Safety Guarantee**: CA360 AI **never** automatically submits GST returns, edits government portals, sends emails/WhatsApp messages, or certifies statements.",
+    "expected_answer_ta": "**Human CA Review**: Approve, Reject (கருத்து கட்டாயம்), Request More Evidence, Return for Correction ஆகிய நிலைகள் உள்ளன. AI தானாக வரி தாக்கல் செய்யவோ மின்னஞ்சல் அனுப்பவோ செய்யாது.",
+    "keywords": ["review queue", "approval", "reject", "human in the loop", "human-in-the-loop", "auto file", "auto-approve", "approve draft"]
+  },
+  {
+    "id": "ca360_qa_11",
+    "category": "reports_export",
+    "title": "Working Paper Reports (JSON / CSV / PDF)",
+    "sample_questions_en": [
+      "What reports can CA360 export?",
+      "How do PDF reports look?"
+    ],
+    "sample_questions_ta": ["என்னென்ன Reports PDF/CSV ஆக export செய்யலாம்?"],
+    "sample_questions_tanglish": ["Report export eppadi panradhu?", "PDF download work aaguma?"],
+    "expected_answer_en": "**Working Paper Reports (`POST /api/reports/generate`)**\n\n- Supports `GST_RECONCILIATION`, `MISSING_DOCUMENTS`, `VERIFICATION_FINDINGS`, `CLIENT_READINESS`, `PENDING_TASKS`, and `REVIEW_SUMMARY`.\n- Exports cleanly in **`JSON`**, **`CSV`**, and **`PDF`** (ReportLab) using Indian currency formatting (`INR xx,xx,xxx.xx`) and mandatory footer: _\"AI-assisted working paper. Subject to professional verification.\"_",
+    "expected_answer_ta": "**Reports**: `JSON`, `CSV`, மற்றும் `PDF` வடிவங்களில் GST Reconciliation, Missing Documents, Findings, Tasks மற்றும் Review Summary அறிக்கைகளை Indian format-ல் பதிவிறக்கம் செய்யலாம்.",
+    "keywords": ["report", "reports", "pdf", "csv export", "json", "working paper", "indian currency"]
+  },
+  {
+    "id": "ca360_qa_12",
+    "category": "voice_ai",
+    "title": "Voice Assistant & ElevenLabs + Gemini Setup",
+    "sample_questions_en": [
+      "How does voice work in Ask CA360?",
+      "Can I talk to Ask CA360?",
+      "How do I connect Google Gemini and ElevenLabs?"
+    ],
+    "sample_questions_ta": ["Ask CA360 குரல் வசதி எப்படி செயல்படுகிறது?"],
+    "sample_questions_tanglish": ["Voice eppadi work aagudhu?", "ElevenLabs Gemini eppadi connect panradhu?"],
+    "expected_answer_en": "**Voice AI & Live Model Configuration**\n\n- **Speak to CA360**: Click the **Mic** icon (`en-IN` or `ta-IN`). With **Voice Mode: ON**, pausing briefly auto-sends your spoken question.\n- **Hear AI Responses (ElevenLabs)**: Responses are automatically spoken cleanly using your ElevenLabs voice key (`Rachel`, `Sarah`, `Laura`, `Domi`), with browser speech fallback.\n- **Configure Keys Anytime**: Click **AI & Voice Setup** in the header above to add/test your **Google AI Studio (`AIza...`)** or **ElevenLabs (`sk_...`)** keys securely.",
+    "expected_answer_ta": "**Voice AI**: Mic பட்டனை அழுத்தி தமிழ் அல்லது ஆங்கிலத்தில் பேசலாம். ElevenLabs மூலம் Ask CA360 தானாகவே பதிலை வாசித்துக் காட்டும். மேலே உள்ள **AI & Voice Setup** வழியாக Gemini மற்றும் ElevenLabs key-களை இணைக்கலாம்.",
+    "keywords": ["voice", "elevenlabs", "microphone", "mic", "speech", "speak", "read aloud", "gemini", "google ai studio", "api key", "train"]
+  },
+  {
+    "id": "ca360_qa_13",
+    "category": "clients_isolation",
+    "title": "Clients & Multi-Client Data Isolation",
+    "sample_questions_en": [
+      "Which clients are in CA360?",
+      "How is client data isolated?"
+    ],
+    "sample_questions_ta": ["CA360-ல் உள்ள clients யார்? தரவு எவ்வாறு பிரிக்கப்படுகிறது?"],
+    "sample_questions_tanglish": ["Clients list enna?", "Data isolation eppadi work aagum?"],
+    "expected_answer_en": "**Client Isolation & Synthetic Demo Businesses**\n\n- Includes **Kovai Precision Components Pvt Ltd**, **Sri Venkateswara Textiles**, **GreenLeaf Foods**, **Chennai Digital Solutions**, and **Nilgiri Engineering Works** (using clearly synthetic `DEMO-...` identifiers).\n- Switching clients scopes documents, reconciliations, findings, tasks, AI evidence, and reports strictly to that `client_id` & `period`. Cross-client document reconciliation is rejected (`HTTP 403`).",
+    "expected_answer_ta": "**Client தனிமைப்படுத்தல்**: Kovai Precision, Sri Venkateswara Textiles, GreenLeaf Foods, Chennai Digital Solutions, Nilgiri Engineering Works ஆகியவற்றின் தரவுகள் client ID மற்றும் காலம் வாரியாக தனித்தனியாகப் பாதுகாக்கப்படுகின்றன.",
+    "keywords": ["clients", "client isolation", "kovai", "venkateswara", "greenleaf", "chennai digital", "nilgiri", "cross-client", "period isolation"]
+  },
+  {
+    "id": "ca360_qa_14",
+    "category": "security_production",
+    "title": "Governance, Privacy & Production Roadmap",
+    "sample_questions_en": [
+      "Is CA360 ready for real client data?",
+      "How does CA360 protect secrets and financial data?"
+    ],
+    "sample_questions_ta": ["பாதுகாப்பு மற்றும் உண்மையான தரவு பயன்பாடு பற்றி கூறுங்கள்"],
+    "sample_questions_tanglish": ["Security eppadi irukku?", "Real client data use pannalama?"],
+    "expected_answer_en": "**Security Controls & Production Boundaries**\n\n- **Implemented**: Strict Pydantic validation, upload size/extension limits, out-of-static file storage, SQLite foreign keys with rollback transactions, secret/GSTIN/PAN/INR redaction in logs, and explicit CORS restrictions.\n- **Hackathon Scope**: Uses synthetic demo data only. Real CA firm production deployment would add OAuth/SSO authentication, firm-level RBAC authorization, encrypted storage at rest, and formal backup retention.",
+    "expected_answer_ta": "**பாதுகாப்பு**: Upload சோதனை, secret redaction logs, CORS கட்டுப்பாடு மற்றும் SQLite transaction rollback உள்ளது. இது synthetic hackathon demo என்பதால், நேரடி பயன்பாட்டிற்கு Auth, RBAC மற்றும் encryption சேர்க்கப்பட வேண்டும்.",
+    "keywords": ["security", "governance", "privacy", "real client", "production", "redact", "secrets", "cors"]
+  }
+]

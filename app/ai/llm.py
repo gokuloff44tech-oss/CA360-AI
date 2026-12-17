@@ -77,6 +77,9 @@ def _call_external_ai_service(prompt: str) -> str:
     return ""
 
 
+GEMINI_MODELS = ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest")
+
+
 def generate_gemini_response(prompt: str) -> Optional[str]:
     """Call Google AI Studio (Gemini) when GEMINI_API_KEY is configured; return None on unavailability."""
     if not is_gemini_configured():
@@ -86,15 +89,67 @@ def generate_gemini_response(prompt: str) -> Optional[str]:
         from google import genai
 
         client = genai.Client(api_key=key)
-        resp = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-        )
-        text = (getattr(resp, "text", None) or "").strip()
-        return text or None
+        for model in GEMINI_MODELS:
+            try:
+                resp = client.models.generate_content(model=model, contents=prompt)
+                text = (getattr(resp, "text", None) or "").strip()
+                if text:
+                    return text
+            except ConnectionError:
+                raise
+            except Exception as inner_exc:
+                if "NOT_FOUND" in str(inner_exc).upper() or "404" in str(inner_exc):
+                    continue
+                raise
     except Exception as exc:
         logger.warning("Gemini call failed (%s); using deterministic fallback.", type(exc).__name__)
-        return None
+    return None
+
+
+def test_gemini_key(api_key: str) -> Tuple[bool, str]:
+    """Validate a Google AI Studio key cleanly without logging secrets."""
+    cleaned = (api_key or "").strip()
+    if not cleaned:
+        return False, "Please enter a Google AI Studio API key (starts with AIza...)."
+    for model in GEMINI_MODELS:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            with httpx.Client(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
+                resp = client.post(
+                    url,
+                    params={"key": cleaned},
+                    json={
+                        "contents": [{"role": "user", "parts": [{"text": "Reply with OK"}]}],
+                        "generationConfig": {"maxOutputTokens": 8},
+                    },
+                )
+            if resp.status_code == 200:
+                return True, f"Connected to Google {model} successfully."
+            if resp.status_code in (400, 401, 403):
+                return False, f"Google AI Studio rejected the key (HTTP {resp.status_code}). Check that you entered a Gemini key (AIza...)."
+        except Exception as exc:
+            return False, f"Unable to reach Google AI Studio ({type(exc).__name__})."
+    return False, "Could not connect to any supported Gemini model with that key."
+
+
+def test_elevenlabs_key(api_key: str) -> Tuple[bool, str]:
+    """Validate an ElevenLabs key and return remaining character quota cleanly."""
+    cleaned = (api_key or "").strip()
+    if not cleaned:
+        return False, "Please enter an ElevenLabs API key (starts with sk_...)."
+    try:
+        with httpx.Client(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
+            resp = client.get("https://api.elevenlabs.io/v1/user", headers={"xi-api-key": cleaned})
+        if resp.status_code != 200:
+            return False, f"ElevenLabs verification failed (HTTP {resp.status_code})."
+        data = resp.json() if resp.content else {}
+        sub = data.get("subscription") or {}
+        used = int(sub.get("character_count") or 0)
+        limit = int(sub.get("character_limit") or 10000)
+        remaining = max(0, limit - used)
+        return True, f"Connected to ElevenLabs Voice API (Remaining quota: {remaining:,} chars)."
+    except Exception as exc:
+        return False, f"Unable to reach ElevenLabs ({type(exc).__name__})."
 
 
 def synthesize_elevenlabs_speech(text: str, voice_id: Optional[str] = None) -> Tuple[Optional[bytes], str]:

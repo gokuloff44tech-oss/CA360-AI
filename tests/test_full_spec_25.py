@@ -739,7 +739,7 @@ def test_section33_performance_benchmarks():
     print(f"SECTION33_BENCHMARK_MS={json.dumps(timings_ms)}")
 
 
-def test_elevenlabs_tts_and_key_redaction(monkeypatch: pytest.MonkeyPatch):
+def test_elevenlabs_tts_and_key_redaction(isolated_workspace: Path, monkeypatch: pytest.MonkeyPatch):
     from app.backend.logging_config import redact_sensitive_text
 
     sample_el_key = "sk_" + ("a" * 48)
@@ -777,3 +777,16 @@ def test_elevenlabs_tts_and_key_redaction(monkeypatch: pytest.MonkeyPatch):
         )
         assert reg_chat.status_code == 200
         assert len(reg_chat.json()["citations"]) >= 1
+
+        ta_chat = client.post(
+            "/api/assistant/chat",
+            json={"client_id": "c1", "question": "CA360 AI என்றால் என்ன?"},
+        )
+        assert ta_chat.status_code == 200
+        assert "HackNorth" in ta_chat.json()["answer"]
+
+        monkeypatch.setattr("app.routes.assistant_reg.ENV_FILE", isolated_workspace.parent / ".env.test")
+        assert client.post("/api/assistant/test-gemini", json={"api_key": "   "}).json()["success"] is False
+        cfg = client.post("/api/assistant/configure", json={"elevenlabs_voice_id": "21m00Tcm4TlvDq8ikWAM"})
+        assert cfg.status_code == 200
+        assert cfg.json()["elevenlabs_voice_id"] == "21m00Tcm4TlvDq8ikWAM"

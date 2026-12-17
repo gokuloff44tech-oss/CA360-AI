@@ -3,14 +3,24 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+import os
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.ai.knowledge import build_gemini_prompt, build_workspace_context, compose_grounded_reply
-from app.ai.llm import call_ai_gateway, generate_gemini_response, synthesize_elevenlabs_speech
+from app.ai.llm import (
+    call_ai_gateway,
+    generate_gemini_response,
+    is_elevenlabs_configured,
+    is_gemini_configured,
+    synthesize_elevenlabs_speech,
+    test_elevenlabs_key,
+    test_gemini_key,
+)
 from app.ai.orchestrator import answer_ca_question, run_orchestrator_workflow
 from app.ai.prompts import ASK_CA360_SYSTEM_PROMPT
 from app.database import db
@@ -70,6 +80,39 @@ class KnowledgeSearchRequest(BaseModel):
 class AssistantTTSRequest(BaseModel):
     text: str = Field(min_length=1, max_length=1500)
     voice_id: Optional[str] = None
+
+
+class AssistantKeyTestRequest(BaseModel):
+    api_key: str = Field(min_length=1, max_length=300)
+
+
+class AssistantConfigureRequest(BaseModel):
+    gemini_api_key: Optional[str] = None
+    elevenlabs_api_key: Optional[str] = None
+    elevenlabs_voice_id: Optional[str] = None
+
+
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+def _upsert_local_env(updates: Dict[str, str]) -> None:
+    """Safely update local gitignored .env without touching versioned files."""
+    env_path = ENV_FILE
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    seen = set()
+    out: List[str] = []
+    for line in lines:
+        if "=" in line and not line.strip().startswith("#"):
+            key = line.split("=", 1)[0].strip()
+            if key in updates:
+                out.append(f"{key}={updates[key]}")
+                seen.add(key)
+                continue
+        out.append(line)
+    for k, v in updates.items():
+        if k not in seen:
+            out.append(f"{k}={v}")
+    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
 class OrchestratorRequest(BaseModel):
@@ -289,6 +332,42 @@ def assistant_tts(body: AssistantTTSRequest):
         status_code=503,
         detail=f"ElevenLabs TTS unavailable ({status}); use browser speech fallback.",
     )
+
+
+@router.post("/api/assistant/test-gemini")
+def assistant_test_gemini(body: AssistantKeyTestRequest):
+    ok, message = test_gemini_key(body.api_key)
+    return {"success": ok, "message": message}
+
+
+@router.post("/api/assistant/test-elevenlabs")
+def assistant_test_elevenlabs(body: AssistantKeyTestRequest):
+    ok, message = test_elevenlabs_key(body.api_key)
+    return {"success": ok, "message": message}
+
+
+@router.post("/api/assistant/configure")
+def assistant_configure(body: AssistantConfigureRequest):
+    updates: Dict[str, str] = {}
+    if body.gemini_api_key is not None and body.gemini_api_key.strip():
+        cleaned = body.gemini_api_key.strip()
+        os.environ["GEMINI_API_KEY"] = cleaned
+        updates["GEMINI_API_KEY"] = cleaned
+    if body.elevenlabs_api_key is not None and body.elevenlabs_api_key.strip():
+        cleaned_el = body.elevenlabs_api_key.strip()
+        os.environ["ELEVENLABS_API_KEY"] = cleaned_el
+        updates["ELEVENLABS_API_KEY"] = cleaned_el
+    if body.elevenlabs_voice_id is not None and body.elevenlabs_voice_id.strip():
+        cleaned_vid = body.elevenlabs_voice_id.strip()
+        os.environ["ELEVENLABS_VOICE_ID"] = cleaned_vid
+        updates["ELEVENLABS_VOICE_ID"] = cleaned_vid
+    if updates:
+        _upsert_local_env(updates)
+    return {
+        "gemini_configured": is_gemini_configured(),
+        "elevenlabs_configured": is_elevenlabs_configured(),
+        "elevenlabs_voice_id": os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL"),
+    }
 
 
 @router.post("/api/knowledge/search")

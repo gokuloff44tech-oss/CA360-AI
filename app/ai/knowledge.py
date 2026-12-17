@@ -1,13 +1,18 @@
-"""Project, workspace, and regulatory knowledge grounding for Ask CA360."""
+"""Project, trained Q&A, workspace, and regulatory knowledge grounding for Ask CA360."""
 
 from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.database import db
 from app.rag.retrieval import retrieve_provisions
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+TRAINED_QA_PATH = BASE_DIR / "sample_data" / "ca360_trained_qa.json"
 
 CA360_PROJECT_KNOWLEDGE = {
     "product": "CA360 AI",
@@ -33,6 +38,60 @@ CA360_PROJECT_KNOWLEDGE = {
         "advanced_demo": "105 Purchase Register rows (100 unique invoices + 5 identical duplicates) vs 92 GSTR-2B rows -> 86 matched, 6 mismatches, 8 missing in 2B (14 unique exceptions + 5 duplicate rows).",
     },
 }
+
+
+@lru_cache(maxsize=1)
+def load_trained_qa() -> List[Dict[str, Any]]:
+    """Load curated CA360 project training Q&A benchmark items."""
+    if not TRAINED_QA_PATH.exists():
+        return []
+    try:
+        data = json.loads(TRAINED_QA_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _is_tamil_query(text: str) -> bool:
+    return bool(re.search(r"[\u0B80-\u0BFF]", text or ""))
+
+
+def match_trained_qa(question: str) -> Optional[Dict[str, Any]]:
+    """Score trained Q&A items against user question using keyword and sample overlap."""
+    ql = (question or "").strip().lower()
+    if not ql:
+        return None
+    q_tokens = set(re.findall(r"[a-z0-9\-\u0B80-\u0BFF]+", ql))
+    best_score = 0
+    best_item: Optional[Dict[str, Any]] = None
+
+    for item in load_trained_qa():
+        score = 0
+        for kw in item.get("keywords", []):
+            kw_l = kw.lower().strip()
+            if not kw_l:
+                continue
+            if " " in kw_l and kw_l in ql:
+                score += 6
+            elif kw_l in q_tokens or (len(kw_l) >= 4 and kw_l in ql):
+                score += 4
+        for s_list_key in ("sample_questions_en", "sample_questions_ta", "sample_questions_tanglish"):
+            for sample in item.get(s_list_key, []):
+                sl = sample.lower().strip()
+                if sl == ql:
+                    score += 20
+                elif sl in ql or (len(ql) >= 6 and ql in sl):
+                    score += 8
+                else:
+                    s_tokens = {w for w in re.findall(r"[a-z0-9\-\u0B80-\u0BFF]+", sl) if len(w) >= 3}
+                    overlap = len(q_tokens.intersection(s_tokens))
+                    if overlap >= 2:
+                        score += overlap * 2
+        if score > best_score:
+            best_score = score
+            best_item = item
+
+    return best_item if best_score >= 4 else None
 
 
 def build_workspace_context(
@@ -103,11 +162,9 @@ def _should_check_regulations(question: str) -> bool:
         "income-tax",
         "income tax",
         "tax year",
-        "rule",
-        "act",
-        "regulation",
-        "compliance law",
         "effective date",
+        "crypto",
+        "unverified",
     )
     return any(k in ql for k in reg_keywords)
 
@@ -152,29 +209,41 @@ def compose_grounded_reply(
     ctx: Dict[str, Any],
     evidence: List[Dict[str, Any]],
 ) -> Tuple[str, List[Dict[str, Any]]]:
-    """Produce conversational, project-aware & evidence-grounded answers safely without fabricating data."""
+    """Produce conversational, project-trained & workspace-grounded answers safely."""
     q = (question or "").strip()
     ql = q.lower()
+    is_ta = _is_tamil_query(q)
     c = ctx["client"]
     missing = ctx["documents"]["missing_documents"]
     open_tasks = [t for t in ctx["tasks"] if (t["status"] or "").upper() != "COMPLETED"]
     citations: List[Dict[str, Any]] = []
 
-    # 1. Explicit greeting / capabilities / HackNorth project overview
-    if re.search(r"\b(what is ca360|how does ca360|architecture|hacknorth|features|who are you|help me|capabilities|about this project)\b", ql) or ql in ("hi", "hello", "hey"):
-        caps = "\n".join(f"- {item}" for item in CA360_PROJECT_KNOWLEDGE["capabilities"])
-        answer = (
-            f"**CA360 AI** — _{CA360_PROJECT_KNOWLEDGE['tagline']}_ ({CA360_PROJECT_KNOWLEDGE['event']})\n\n"
-            f"I am **Ask CA360**, your evidence-grounded Chartered Accountancy workspace assistant currently inspecting "
-            f"**{c['name']} ({c['period']})**.\n\n"
-            f"**Core Platform Capabilities**\n{caps}\n\n"
-            f"**Tech Stack**: FastAPI + SQLAlchemy 2.x + SQLite, React + TypeScript + Vite, ElevenLabs voice synthesis, and exact paise reconciliation.\n\n"
-            f"Ask me about **GST discrepancies**, **missing documents**, **open CA tasks**, **verified Indian GST/IT rules**, or say **\"draft a client follow-up\"**."
-        )
-        return answer, citations
+    # 1. Specific live client invoice lookup (e.g. INV-002 / 500 discrepancy)
+    inv_match = re.search(r"(inv[-_]?\d+)", ql)
+    if (inv_match or "500" in ql) and evidence:
+        token = inv_match.group(1).upper() if inv_match else ""
+        matched_ev = [
+            ev
+            for ev in evidence
+            if (token and (ev.get("invoice_id") or "").upper() == token)
+            or ("500" in ql and str(ev.get("difference") or "").startswith("500"))
+        ]
+        if matched_ev:
+            ev = matched_ev[0]
+            g2b_disp = f"INR {ev['gstr2b_value']}" if ev.get("gstr2b_value") is not None else "Missing in GSTR-2B"
+            diff_line = f"- **Taxable Gap**: INR {ev['difference']}\n" if ev.get("difference") is not None else ""
+            answer = (
+                f"**Discrepancy Analysis — {ev['invoice_id']} (`{ev['status']}`)**\n\n"
+                f"- **Purchase Register Value**: INR {ev['books_value']}\n"
+                f"- **GSTR-2B Value**: {g2b_disp}\n"
+                f"{diff_line}"
+                f"- **Recommended CA Action**: Request original tax invoice / credit-note verification from the supplier before ITC claim.\n\n"
+                "_Note: Value differences require human CA review and do not automatically confirm tax loss._"
+            )
+            return answer, citations
 
-    # 2. Tax / Regulatory statutory question -> delegate strictly to effective-date-filtered RAG
-    if _should_check_regulations(ql) and not any(w in ql for w in ("invoice", "discrepancy", "500", "missing document", "task", "follow-up", "followup")):
+    # 2. Tax / Regulatory statutory question -> effective-date-filtered RAG with safe abstention
+    if _should_check_regulations(ql):
         reg = retrieve_provisions(question=q, tax_year="TY 2026-27")
         if reg["abstained"]:
             return (
@@ -203,7 +272,7 @@ def compose_grounded_reply(
         )
         return answer, citations
 
-    # 3. Draft client follow-up
+    # 3. Draft client follow-up message
     if any(k in ql for k in ("follow-up", "follow up", "followup", "draft", "whatsapp", "email client", "remind client")):
         ev_items = ", ".join(ev["invoice_id"] or ev["finding_id"] for ev in evidence[:5])
         req_parts = []
@@ -218,12 +287,12 @@ def compose_grounded_reply(
             f"Dear {c['name']} Team,\n\n"
             f"During review of your {c['period']} workspace records, kindly share {body_items} so our CA team can complete verification.\n\n"
             f"Regards,\nEngagement Team — CA360 AI\n\n"
-            f"_Status: Draft queued for Partner CA approval (not sent automatically)._"
+            "_Status: Draft queued for Partner CA approval (not sent automatically)._"
         )
         return answer, citations
 
     # 4. Missing documents / checklist readiness
-    if any(k in ql for k in ("missing doc", "checklist", "readiness", "pending doc", "upload")):
+    if any(k in ql for k in ("missing doc", "checklist", "readiness", "pending doc")):
         uploaded = ", ".join(d["filename"] for d in ctx["documents"]["uploaded_files"]) or "None uploaded yet"
         miss_text = "\n".join(f"- {m}" for m in missing) if missing else "- All required checklist documents received."
         answer = (
@@ -234,8 +303,8 @@ def compose_grounded_reply(
         )
         return answer, citations
 
-    # 5. Tasks & CA Reviews
-    if any(k in ql for k in ("task", "todo", "review", "approval", "deadline", "pending work")):
+    # 5. Tasks & pending CA reviews
+    if any(k in ql for k in ("task", "todo", "pending work", "my review", "deadline")):
         task_lines = "\n".join(
             f"- [{t['priority']}] **{t['title']}** — _{t['status']}_ (Due `{t['due_date']}`)"
             for t in open_tasks[:6]
@@ -247,39 +316,31 @@ def compose_grounded_reply(
         )
         return answer, citations
 
-    # 6. Specific invoice lookup (e.g. INV-002 / 500 discrepancy)
-    inv_match = re.search(r"(inv[-_]?\d+)", ql)
-    if inv_match or "500" in ql:
-        token = inv_match.group(1).upper() if inv_match else ""
-        matched_ev = [
-            ev
-            for ev in evidence
-            if (token and (ev.get("invoice_id") or "").upper() == token)
-            or ("500" in ql and str(ev.get("difference") or "").startswith("500"))
-        ]
-        if matched_ev:
-            ev = matched_ev[0]
-            g2b_disp = f"INR {ev['gstr2b_value']}" if ev.get("gstr2b_value") is not None else "Missing in GSTR-2B"
-            diff_line = f"- **Taxable Gap**: INR {ev['difference']}\n" if ev.get("difference") is not None else ""
-            answer = (
-                f"**Discrepancy Analysis — {ev['invoice_id']} (`{ev['status']}`)**\n\n"
-                f"- **Purchase Register Value**: INR {ev['books_value']}\n"
-                f"- **GSTR-2B Value**: {g2b_disp}\n"
-                f"{diff_line}"
-                f"- **Recommended CA Action**: Request original tax invoice / credit-note verification from the supplier before ITC claim.\n\n"
-                "_Note: Value differences require human CA review and do not automatically confirm tax loss._"
-            )
-            return answer, citations
+    # 6. Exact invoice discrepancy questions ("which invoices require attention")
+    if any(k in ql for k in ("attention", "discrepanc", "mismatch", "exception", "which invoice", "reconcile result")):
+        return format_markdown_summary(ctx, evidence), citations
 
-    # 7. Default grounded summary across reconciliation findings + workspace
-    if not evidence:
-        if missing:
-            return format_markdown_summary(ctx, evidence), citations
-        return (
-            f"No open discrepancies or missing records were found in workspace evidence for **{c['name']} ({c['period']})**.",
-            citations,
-        )
-    return format_markdown_summary(ctx, evidence), citations
+    # 7. Curated CA360 Project Training Benchmark Match (SAMAM-style trained Q&A!)
+    trained = match_trained_qa(q)
+    if trained:
+        text = trained["expected_answer_ta"] if is_ta else trained["expected_answer_en"]
+        if trained["category"] != "greeting":
+            text += f"\n\n_Active Client Context: **{c['name']} ({c['period']})** — Readiness {c['readiness_score']}%, {len(evidence)} open finding(s)._"
+        return text, citations
+
+    # 8. General summary + helpful suggestions for unrecognized queries
+    if evidence:
+        return format_markdown_summary(ctx, evidence), citations
+
+    return (
+        f"**Ask CA360 — {c['name']} ({c['period']})**\n\n"
+        f"I didn't find an exact discrepancy record for \"{q}\", and no open mismatches are currently saved for **{c['name']}**.\n\n"
+        "**You can ask me about:**\n"
+        "- **This Project**: _\"What is CA360 AI?\"_, _\"Explain the tech stack\"_, _\"Explain Scenario A/B/C\"_\n"
+        "- **GST & Docs**: _\"Which invoices require attention?\"_, _\"Which documents are missing?\"_, _\"How does 4-layer duplicate detection work?\"_\n"
+        "- **Regulations & Voice**: _\"How does IMS affect GSTR-3B ITC claims?\"_, _\"Draft a client follow-up\"_",
+        citations,
+    )
 
 
 def build_gemini_prompt(
@@ -287,8 +348,18 @@ def build_gemini_prompt(
     ctx: Dict[str, Any],
     history: Optional[List[Dict[str, str]]] = None,
 ) -> str:
-    """Build rich system + RAG prompt for live Google AI Studio / external AI microservice."""
+    """Build rich system + trained Q&A + live workspace RAG prompt for Gemini."""
     from app.ai.prompts import ASK_CA360_SYSTEM_PROMPT
+
+    trained = match_trained_qa(question)
+    trained_block = ""
+    if trained:
+        trained_block = (
+            f"\n[EXACT TRAINED CA360 PROJECT KNOWLEDGE FOR THIS QUERY]\n"
+            f"Topic: {trained['title']}\n"
+            f"English Reference: {trained['expected_answer_en']}\n"
+            f"Tamil Reference: {trained['expected_answer_ta']}\n"
+        )
 
     hist_lines = ""
     if history:
@@ -299,7 +370,9 @@ def build_gemini_prompt(
 
     return (
         f"{ASK_CA360_SYSTEM_PROMPT}\n\n"
+        f"Support English, Tamil, and Tanglish naturally, matching the user's language.\n"
         f"Project Knowledge JSON: {json.dumps(CA360_PROJECT_KNOWLEDGE)}\n"
+        f"{trained_block}"
         f"Active Client & Workspace Evidence JSON: {json.dumps(ctx)}"
         f"{hist_lines}\n\n"
         f"User Question: {question}"

@@ -1,10 +1,11 @@
 import {
-  ArrowUp, Bot, Check, Copy, ExternalLink, Headphones, Mic, Plus,
-  Sparkles, Square, Trash2, User, Volume2, VolumeX,
+  AlertCircle, ArrowUp, Bot, Check, CheckCircle2, Copy, ExternalLink,
+  Headphones, Key, Mic, Plus, Settings2, Sparkles, Square, Trash2,
+  User, Volume2, VolumeX,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Badge } from '@/components/ui';
+import { Badge, Modal } from '@/components/ui';
 import { draftKey, useStore } from '@/store/useStore';
 import { answerQuestion } from '@/lib/recon';
 import { engagementChecklist } from '@/data/seed';
@@ -13,6 +14,13 @@ import { apiCall, apiDownloadBlob } from '@/lib/service';
 import type { ChatMessage, Conversation } from '@/types';
 
 const MODES: Conversation['mode'][] = ['Client Records', 'Regulatory Research', 'Document Analysis', 'General CA Assistance'];
+
+const ELEVENLABS_VOICES = [
+  { id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel (Calm & Clear)' },
+  { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah (Warm & Natural)' },
+  { id: 'FGY2WhTYpPnrIDTdsKH5', name: 'Laura (Empathetic)' },
+  { id: 'AZnzlk1XvdvUeBnXmlld', name: 'Domi (Expressive)' },
+];
 
 const STARTER_CARDS = [
   {
@@ -26,9 +34,9 @@ const STARTER_CARDS = [
     prompt: 'Explain the INR 500 discrepancy and which invoices require attention.',
   },
   {
-    title: 'Check Readiness & Pending Work',
-    subtitle: 'Missing documents, open tasks & CA approvals',
-    prompt: 'Which documents are missing and what tasks are pending?',
+    title: 'Walk Through Scenario A / B / C',
+    subtitle: 'See how 23,000 vs 17,500 updates dynamically',
+    prompt: 'Walk through Scenario A, B, and C for Kovai Precision',
   },
   {
     title: 'Research Indian GST Rules',
@@ -38,11 +46,22 @@ const STARTER_CARDS = [
 ];
 
 /* Minimal typings for browser Web Speech API */
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: SpeechRecognitionAlternativeLike;
+}
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
 interface SpeechRecognitionLike {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
-  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
@@ -55,6 +74,7 @@ function stripMarkdownForSpeech(text: string): string {
     .replace(/_(.*?)_/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^[-•#>\s]+/gm, '')
+    .replace(/https?:\/\/\S+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -109,8 +129,20 @@ export default function Assistant() {
   const [ttsEngine, setTtsEngine] = useState<'elevenlabs' | 'browser' | null>(null);
   const [voice, setVoice] = useState('en-IN');
   const [mode, setMode] = useState<Conversation['mode']>('Client Records');
+
+  // SAMAM-style AI & Voice setup modal state
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupTab, setSetupTab] = useState<'gemini' | 'elevenlabs'>('gemini');
+  const [geminiInput, setGeminiInput] = useState('');
+  const [elevenInput, setElevenInput] = useState('');
+  const [voiceIdInput, setVoiceIdInput] = useState(s.elevenlabsVoiceId);
+  const [testingStatus, setTestingStatus] = useState(false);
+  const [setupFeedback, setSetupFeedback] = useState<{ success: boolean; message: string } | null>(null);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const recogRef = useRef<SpeechRecognitionLike | null>(null);
+  const pauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceFinalRef = useRef('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const client = s.clients.find(c => c.id === s.selectedClientId) ?? null;
@@ -123,6 +155,7 @@ export default function Assistant() {
 
   useEffect(() => {
     return () => {
+      if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current = null;
@@ -162,7 +195,7 @@ export default function Assistant() {
         const blob = await apiDownloadBlob('/api/assistant/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: spokenText }),
+          body: JSON.stringify({ text: spokenText.slice(0, 700), voice_id: s.elevenlabsVoiceId }),
         });
         if (blob && blob.size > 0) {
           const url = URL.createObjectURL(blob);
@@ -192,6 +225,7 @@ export default function Assistant() {
     if ('speechSynthesis' in window) {
       const u = new SpeechSynthesisUtterance(spokenText);
       u.lang = voice;
+      u.rate = 0.96;
       u.onend = () => {
         setSpeakingMsgId(null);
         setTtsEngine(null);
@@ -280,8 +314,8 @@ export default function Assistant() {
                 chat.mode === 'live_ai'
                   ? 'Live AI Microservice (FastAPI Gateway)'
                   : chat.mode === 'live_gemini'
-                    ? 'Google AI Studio (Gemini 2.5 Flash • Grounded)'
-                    : 'CA360 Project & Workspace Knowledge RAG',
+                    ? 'Google AI Studio (Gemini • Grounded)'
+                    : 'CA360 Trained Knowledge + SQLite RAG',
             });
             return;
           }
@@ -313,6 +347,7 @@ export default function Assistant() {
 
   const toggleMic = () => {
     if (listening) {
+      if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
       recogRef.current?.stop();
       setListening(false);
       return;
@@ -322,6 +357,7 @@ export default function Assistant() {
       return;
     }
     setMicError('');
+    voiceFinalRef.current = '';
     const Ctor = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionLike;
@@ -334,18 +370,37 @@ export default function Assistant() {
     const recog = new Rec();
     recogRef.current = recog;
     recog.lang = voice;
-    recog.continuous = false;
-    recog.interimResults = false;
+    recog.continuous = true;
+    recog.interimResults = true;
     recog.onresult = e => {
-      const transcript = (e.results[0]?.[0]?.transcript ?? '').trim();
-      if (!transcript) return;
-      if (s.voiceAutoPlay) {
-        void send(transcript);
-      } else {
-        setInput(t => (t ? `${t} ${transcript}` : transcript));
+      let finalChunk = '';
+      let interimChunk = '';
+      for (let idx = e.resultIndex; idx < e.results.length; idx += 1) {
+        const transcript = e.results[idx]?.[0]?.transcript ?? '';
+        if (e.results[idx]?.isFinal) finalChunk += `${transcript} `;
+        else interimChunk += transcript;
+      }
+      if (finalChunk.trim()) {
+        voiceFinalRef.current = `${voiceFinalRef.current} ${finalChunk}`.trim();
+      }
+      const combined = `${voiceFinalRef.current} ${interimChunk}`.trim();
+      setInput(combined);
+
+      if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
+      if (combined) {
+        pauseTimerRef.current = setTimeout(() => {
+          const toSend = voiceFinalRef.current.trim() || combined;
+          if (toSend) {
+            recog.stop();
+            voiceFinalRef.current = '';
+            setInput('');
+            void send(toSend);
+          }
+        }, 1400);
       }
     };
     recog.onerror = e => {
+      if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
       setMicError(
         e.error === 'not-allowed'
           ? 'Microphone permission denied. Allow microphone access in browser settings and retry.'
@@ -360,6 +415,46 @@ export default function Assistant() {
     } catch {
       setMicError('Could not start the microphone. Type your question below instead.');
     }
+  };
+
+  const handleTestKey = async () => {
+    setTestingStatus(true);
+    setSetupFeedback(null);
+    try {
+      const endpoint = setupTab === 'gemini' ? '/api/assistant/test-gemini' : '/api/assistant/test-elevenlabs';
+      const keyVal = setupTab === 'gemini' ? geminiInput : elevenInput;
+      const res = await apiCall<{ success: boolean; message: string }>(endpoint, {
+        method: 'POST',
+        body: JSON.stringify({ api_key: keyVal }),
+      });
+      if (res) setSetupFeedback(res);
+    } catch (err) {
+      setSetupFeedback({ success: false, message: (err as Error).message });
+    }
+    setTestingStatus(false);
+  };
+
+  const handleSaveSetup = async () => {
+    setTestingStatus(true);
+    setSetupFeedback(null);
+    try {
+      const payload =
+        setupTab === 'gemini'
+          ? { gemini_api_key: geminiInput }
+          : { elevenlabs_api_key: elevenInput || undefined, elevenlabs_voice_id: voiceIdInput };
+      await apiCall('/api/assistant/configure', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (setupTab === 'elevenlabs') s.setElevenlabsVoiceId(voiceIdInput);
+      await s.syncWorkspace();
+      setSetupFeedback({ success: true, message: 'Saved securely to backend runtime (.env).' });
+      if (setupTab === 'gemini') setGeminiInput('');
+      if (setupTab === 'elevenlabs') setElevenInput('');
+    } catch (err) {
+      setSetupFeedback({ success: false, message: (err as Error).message });
+    }
+    setTestingStatus(false);
   };
 
   return (
@@ -449,27 +544,27 @@ export default function Assistant() {
 
       {/* Main ChatGPT-style conversation panel */}
       <section className="card flex-1 flex flex-col min-h-0 overflow-hidden">
-        {/* Top chat model / voice header */}
+        {/* Top chat model / voice / setup header */}
         <div className="border-b border-ink-200 dark:border-navy-600 px-4 lg:px-6 py-3 flex flex-wrap items-center justify-between gap-2 bg-white/60 dark:bg-navy-800/60">
           <div className="flex items-center gap-2.5">
             <span className="h-8 w-8 rounded-xl bg-navy-900 text-white flex items-center justify-center">
               <Sparkles size={15} className="text-primary-300" />
             </span>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[14px] font-bold text-ink-900 dark:text-white">Ask CA360</span>
                 <Badge tone={s.geminiEnabled ? 'green' : 'blue'}>
-                  {s.geminiEnabled ? 'Gemini + Workspace RAG' : 'Project & SQLite RAG'}
+                  {s.geminiEnabled ? 'Gemini Live + Project RAG' : 'Trained Project + SQLite RAG'}
                 </Badge>
-                {s.elevenlabsEnabled && <Badge tone="teal">ElevenLabs Voice</Badge>}
+                {s.elevenlabsEnabled && <Badge tone="teal">ElevenLabs Voice Active</Badge>}
               </div>
               <p className="text-[11px] text-ink-500">
-                Grounded on {client?.name ?? 'workspace'} • FY {s.financialYear} • Subject to CA review
+                Grounded on {client?.name ?? 'workspace'} • FY {s.financialYear} • Voice {s.voiceAutoPlay ? 'ON' : 'OFF'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {speakingMsgId && (
               <button className="btn-secondary !h-8 !text-[12px] text-primary-600" onClick={stopSpeaking}>
                 <VolumeX size={14} /> Stop {ttsEngine === 'elevenlabs' ? 'ElevenLabs' : 'Voice'}
@@ -482,9 +577,20 @@ export default function Assistant() {
                   ? 'bg-navy-900 text-white border-navy-900'
                   : 'bg-white dark:bg-navy-800 text-ink-600 dark:text-ink-200 border-ink-200 dark:border-navy-600'
               }`}
-              title="Automatically read responses aloud with ElevenLabs voice"
+              title="Automatically speak responses with ElevenLabs voice"
             >
-              <Volume2 size={13} /> {s.voiceAutoPlay ? 'Voice Mode: ON' : 'Voice Mode: OFF'}
+              <Volume2 size={13} /> {s.voiceAutoPlay ? 'Voice: ON' : 'Voice: OFF'}
+            </button>
+            <button
+              onClick={() => {
+                setSetupFeedback(null);
+                setVoiceIdInput(s.elevenlabsVoiceId);
+                setSetupOpen(true);
+              }}
+              className="btn-secondary !h-8 !px-3 !text-[12px]"
+              title="Configure Google Gemini API Key and ElevenLabs Voice"
+            >
+              <Settings2 size={14} /> AI & Voice Setup
             </button>
           </div>
         </div>
@@ -493,15 +599,15 @@ export default function Assistant() {
         <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 lg:px-8 py-6">
           <div className="mx-auto max-w-3xl space-y-6">
             {(!conv || conv.messages.length === 0) && (
-              <div className="py-8 text-center">
+              <div className="py-6 text-center">
                 <div className="h-14 w-14 rounded-2xl bg-navy-900 text-white flex items-center justify-center mx-auto shadow-soft">
                   <Bot size={26} className="text-primary-300" />
                 </div>
                 <h2 className="mt-4 text-[20px] font-bold text-ink-900 dark:text-white">
-                  How can I help with {client?.name ?? 'your practice'} today?
+                  How can I help with {client?.name ?? 'CA360 AI'} today?
                 </h2>
                 <p className="mt-1.5 text-[13px] text-ink-500 max-w-lg mx-auto">
-                  Trained on your CA360 workspace records, GST reconciliations, missing document checklists, verified Indian tax notifications, and ElevenLabs voice synthesis.
+                  Trained on CA360 AI project workflows, live GST reconciliations, missing documents, verified Indian tax rules, and ElevenLabs AI voice (English, Tamil & Tanglish).
                 </p>
 
                 <div className="mt-6 grid sm:grid-cols-2 gap-3 text-left">
@@ -619,7 +725,7 @@ export default function Assistant() {
                       <span key={i} className="h-2 w-2 rounded-full bg-primary-500 animate-bounce" style={{ animationDelay: `${i * 120}ms` }} />
                     ))}
                   </span>
-                  <span className="text-[12px] text-ink-500">Checking workspace evidence…</span>
+                  <span className="text-[12px] text-ink-500">Thinking with CA360 knowledge…</span>
                 </div>
               </div>
             )}
@@ -635,13 +741,13 @@ export default function Assistant() {
             {listening && (
               <p className="mb-2 text-[12px] text-primary-600 flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse" />
-                Listening ({voice})… speak clearly into your microphone.
+                Listening ({voice})… speak naturally and pause briefly to send automatically.
               </p>
             )}
             {speakingMsgId && (
               <p className="mb-2 text-[12px] text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
                 <Volume2 size={14} className="animate-pulse" />
-                Speaking response via {ttsEngine === 'elevenlabs' ? 'ElevenLabs AI Voice' : 'browser speech'}…
+                Speaking via {ttsEngine === 'elevenlabs' ? 'ElevenLabs AI Voice' : 'browser speech'}…
               </p>
             )}
 
@@ -655,7 +761,7 @@ export default function Assistant() {
                     void send(input);
                   }
                 }}
-                placeholder={`Message Ask CA360 about ${client?.name ?? 'CA360 AI'}…`}
+                placeholder={`Ask CA360 anything about this project or ${client?.name ?? 'your client'}…`}
                 className="flex-1 bg-transparent px-2 py-2 text-[13.5px] text-ink-900 dark:text-white placeholder:text-ink-400 focus:outline-none resize-none max-h-32"
                 rows={1}
               />
@@ -699,12 +805,106 @@ export default function Assistant() {
               )}
             </div>
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-ink-400 px-1">
-              <span>Ask CA360 answers from verified project & SQLite workspace evidence only.</span>
+              <span>Ask CA360 answers from verified CA360 project training & SQLite workspace evidence.</span>
               <span className="hidden sm:inline">Shift+Enter for new line</span>
             </div>
           </div>
         </div>
       </section>
+
+      {/* SAMAM-style AI & ElevenLabs Voice Setup Modal */}
+      <Modal
+        open={setupOpen}
+        onClose={() => setSetupOpen(false)}
+        title="AI & Voice Setup (Ask CA360)"
+        width="max-w-lg"
+      >
+        <div className="flex gap-2 border-b border-ink-200 dark:border-navy-600 pb-3 mb-4">
+          <button
+            onClick={() => { setSetupTab('gemini'); setSetupFeedback(null); }}
+            className={`px-3 h-8 rounded-lg text-[12.5px] font-semibold flex items-center gap-1.5 ${setupTab === 'gemini' ? 'bg-navy-900 text-white' : 'bg-ink-100 dark:bg-navy-700 text-ink-700 dark:text-ink-200'}`}
+          >
+            <Key size={13} /> Google AI Studio {s.geminiEnabled && '✓'}
+          </button>
+          <button
+            onClick={() => { setSetupTab('elevenlabs'); setSetupFeedback(null); }}
+            className={`px-3 h-8 rounded-lg text-[12.5px] font-semibold flex items-center gap-1.5 ${setupTab === 'elevenlabs' ? 'bg-navy-900 text-white' : 'bg-ink-100 dark:bg-navy-700 text-ink-700 dark:text-ink-200'}`}
+          >
+            <Volume2 size={13} /> ElevenLabs Voice {s.elevenlabsEnabled && '✓'}
+          </button>
+        </div>
+
+        {setupTab === 'gemini' ? (
+          <div className="space-y-3 text-[13px]">
+            <p className="text-ink-600 dark:text-ink-300">
+              Status: <strong>{s.geminiEnabled ? 'Google Gemini Configured' : 'Using CA360 Trained Project RAG (add AIza... key for Gemini 2.5 Flash)'}</strong>
+            </p>
+            <div>
+              <label className="label">Google AI Studio API Key (starts with AIza...)</label>
+              <input
+                type="password"
+                className="input"
+                placeholder="AIzaSy..."
+                value={geminiInput}
+                onChange={e => setGeminiInput(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-secondary" disabled={testingStatus || !geminiInput.trim()} onClick={handleTestKey}>
+                {testingStatus ? 'Testing…' : 'Test Connection'}
+              </button>
+              <button className="btn-primary" disabled={testingStatus || !geminiInput.trim()} onClick={handleSaveSetup}>
+                Save Key to Backend
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3 text-[13px]">
+            <p className="text-ink-600 dark:text-ink-300">
+              Status: <strong>{s.elevenlabsEnabled ? 'ElevenLabs Voice Connected' : 'Not configured yet'}</strong>
+            </p>
+            <div>
+              <label className="label">Voice Persona</label>
+              <select className="input" value={voiceIdInput} onChange={e => setVoiceIdInput(e.target.value)}>
+                {ELEVENLABS_VOICES.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label">Update ElevenLabs Key (optional, stored only on local backend)</label>
+              <input
+                type="password"
+                className="input"
+                placeholder={s.elevenlabsEnabled ? 'Configured on backend (leave blank to keep)' : 'sk_...'}
+                value={elevenInput}
+                onChange={e => setElevenInput(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {elevenInput.trim() && (
+                <button className="btn-secondary" disabled={testingStatus} onClick={handleTestKey}>
+                  Test Quota
+                </button>
+              )}
+              <button
+                className="btn-secondary"
+                onClick={() => void speak('sample-test', 'Hello! I am Ask CA360, ready to assist your Chartered Accountancy practice.')}
+              >
+                <Volume2 size={14} /> Test Sample Voice
+              </button>
+              <button className="btn-primary" disabled={testingStatus} onClick={handleSaveSetup}>
+                Save Voice Settings
+              </button>
+            </div>
+          </div>
+        )}
+
+        {setupFeedback && (
+          <div className={`mt-4 rounded-xl px-3.5 py-2.5 text-[12.5px] flex items-center gap-2 ${setupFeedback.success ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
+            {setupFeedback.success ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+            <span>{setupFeedback.message}</span>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

@@ -52,6 +52,7 @@ interface State {
   geminiEnabled: boolean;
   elevenlabsEnabled: boolean;
   voiceAutoPlay: boolean;
+  elevenlabsVoiceId: string;
   regulations: RegulatoryRecord[];
 }
 
@@ -84,6 +85,7 @@ interface Actions {
   deleteConversation: (id: string) => void;
   setTheme: (t: 'light' | 'dark') => void;
   setVoiceAutoPlay: (v: boolean) => void;
+  setElevenlabsVoiceId: (vid: string) => void;
   markException: (id: string, status: State['gstExceptionStatus'][string]) => void;
   logActivity: (kind: ActivityEvent['kind'], message: string, clientId?: string | null) => void;
   resetDemo: () => void;
@@ -148,7 +150,8 @@ const initial = (): State => ({
   backendChecked: false,
   geminiEnabled: false,
   elevenlabsEnabled: false,
-  voiceAutoPlay: false,
+  voiceAutoPlay: true,
+  elevenlabsVoiceId: 'EXAVITQu4vr4xnSDxMaL',
   regulations: [],
 });
 
@@ -452,6 +455,7 @@ export const useStore = create<State & Actions>()(
 
       setTheme: t => set({ theme: t }),
       setVoiceAutoPlay: v => set({ voiceAutoPlay: v }),
+      setElevenlabsVoiceId: vid => set({ elevenlabsVoiceId: vid }),
 
       markException: (id, status) =>
         set(s => ({
@@ -483,7 +487,7 @@ export const useStore = create<State & Actions>()(
         documents: s.documents, reconDrafts: s.reconDrafts, reconResults: s.reconResults,
         auditFindings: s.auditFindings, auditRan: s.auditRan, tasks: s.tasks,
         reviews: s.reviews, calendar: s.calendar, conversations: s.conversations,
-        activity: s.activity, theme: s.theme, gstExceptionStatus: s.gstExceptionStatus,
+        activity: s.activity, theme: s.theme, gstExceptionStatus: s.gstExceptionStatus, elevenlabsVoiceId: s.elevenlabsVoiceId,
         investigatedExceptions: s.investigatedExceptions, booted: s.booted,
       }),
     },
