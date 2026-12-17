@@ -1,0 +1,12 @@
+TAX INVOICE
+Supplier: Vanguard Yarns Pvt Ltd
+Supplier GSTIN: 33AAACV1234F1Z2
+Recipient: Sri Murugan Textiles Pvt Ltd
+Recipient GSTIN: 33AABCS1429B1Z5
+Invoice No: INV-001
+Invoice Date: 2026-11-05
+Period: Nov 2026
+Taxable Value: INR 10,000.00
+CGST (9%): INR 900.00
+SGST (9%): INR 900.00
+Total Invoice Value: INR 11,800.00
