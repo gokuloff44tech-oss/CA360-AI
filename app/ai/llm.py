@@ -8,15 +8,21 @@ from typing import Any, Dict, Optional, Tuple
 
 import httpx
 
-from app.config import get_ai_service_url, get_ai_timeout_seconds
+from app.config import get_ai_service_url, get_ai_timeout_seconds, get_settings
 
 logger = logging.getLogger("ca360.ai")
 
 
 def is_gemini_configured() -> bool:
     """Return True when a non-placeholder GEMINI_API_KEY is configured."""
-    key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    key = (os.getenv("GEMINI_API_KEY") or get_settings().gemini_api_key or "").strip()
     return bool(key and key != "your_gemini_api_key_here")
+
+
+def is_elevenlabs_configured() -> bool:
+    """Return True when a non-placeholder ELEVENLABS_API_KEY is configured."""
+    key = (os.getenv("ELEVENLABS_API_KEY") or get_settings().elevenlabs_api_key or "").strip()
+    return bool(key and key != "your_elevenlabs_api_key_here")
 
 
 def check_ai_service_health() -> Dict[str, Any]:
@@ -71,6 +77,59 @@ def _call_external_ai_service(prompt: str) -> str:
     return ""
 
 
+def generate_gemini_response(prompt: str) -> Optional[str]:
+    """Call Google AI Studio (Gemini) when GEMINI_API_KEY is configured; return None on unavailability."""
+    if not is_gemini_configured():
+        return None
+    key = (os.getenv("GEMINI_API_KEY") or get_settings().gemini_api_key or "").strip()
+    try:
+        from google import genai
+
+        client = genai.Client(api_key=key)
+        resp = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+        )
+        text = (getattr(resp, "text", None) or "").strip()
+        return text or None
+    except Exception as exc:
+        logger.warning("Gemini call failed (%s); using deterministic fallback.", type(exc).__name__)
+        return None
+
+
+def synthesize_elevenlabs_speech(text: str, voice_id: Optional[str] = None) -> Tuple[Optional[bytes], str]:
+    """Synthesize spoken audio via ElevenLabs REST API without exposing credentials."""
+    if not is_elevenlabs_configured():
+        return None, "elevenlabs_unconfigured"
+    key = (os.getenv("ELEVENLABS_API_KEY") or get_settings().elevenlabs_api_key or "").strip()
+    resolved_voice = (voice_id or os.getenv("ELEVENLABS_VOICE_ID") or get_settings().elevenlabs_voice_id or "EXAVITQu4vr4xnSDxMaL").strip()
+    snippet = (text or "").strip()[:1200]
+    if not snippet:
+        return None, "empty_text"
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{resolved_voice}"
+    try:
+        with httpx.Client(timeout=httpx.Timeout(12.0, connect=3.0)) as client:
+            resp = client.post(
+                url,
+                headers={
+                    "xi-api-key": key,
+                    "Content-Type": "application/json",
+                    "Accept": "audio/mpeg",
+                },
+                json={
+                    "text": snippet,
+                    "model_id": "eleven_multilingual_v2",
+                },
+            )
+            if resp.status_code == 200 and resp.content:
+                return resp.content, "live_elevenlabs"
+            logger.warning("ElevenLabs TTS returned status %s; browser speech fallback ready.", resp.status_code)
+            return None, f"elevenlabs_http_{resp.status_code}"
+    except Exception as exc:
+        logger.warning("ElevenLabs TTS unavailable (%s); browser speech fallback ready.", type(exc).__name__)
+        return None, "elevenlabs_unavailable"
+
+
 def generate_grounded_summary(prompt: str, fallback_text: str) -> Dict[str, str]:
     """Call configured AI service or Gemini; fall back safely to deterministic grounded text."""
     if get_ai_service_url():
@@ -78,21 +137,8 @@ def generate_grounded_summary(prompt: str, fallback_text: str) -> Dict[str, str]
         if text:
             return {"text": text, "model": "ai-microservice"}
 
-    if not is_gemini_configured():
-        return {"text": fallback_text, "model": "deterministic-grounded-fallback"}
-
-    try:
-        from google import genai
-
-        client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
-        resp = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-        )
-        text = (getattr(resp, "text", None) or "").strip()
-        if text:
-            return {"text": text, "model": "gemini-2.5-flash"}
-    except Exception as exc:
-        logger.warning("Gemini call failed (%s); using deterministic fallback.", type(exc).__name__)
+    gemini_text = generate_gemini_response(prompt)
+    if gemini_text:
+        return {"text": gemini_text, "model": "gemini-2.5-flash"}
 
     return {"text": fallback_text, "model": "deterministic-grounded-fallback"}

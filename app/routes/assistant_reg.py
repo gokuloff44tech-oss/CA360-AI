@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
-from app.ai.llm import call_ai_gateway
+from app.ai.llm import call_ai_gateway, generate_gemini_response, synthesize_elevenlabs_speech
 from app.ai.orchestrator import answer_ca_question, run_orchestrator_workflow
+from app.ai.prompts import ASK_CA360_SYSTEM_PROMPT
 from app.database import db
 from app.rag.ingestion import ingest_regulatory_update, list_regulatory_updates
 from app.rag.retrieval import retrieve_provisions
@@ -60,6 +63,11 @@ class AssistantFollowupRequest(BaseModel):
 class KnowledgeSearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=1000)
     tax_year: str = "TY 2026-27"
+
+
+class AssistantTTSRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1500)
+    voice_id: Optional[str] = None
 
 
 class OrchestratorRequest(BaseModel):
@@ -154,6 +162,24 @@ def assistant_chat(body: AssistantChatRequest):
             "mode": "live_ai",
         }
 
+    missing_summary = db.get_missing_documents_summary(body.client_id, period=target_period)
+    gemini_prompt = (
+        f"{ASK_CA360_SYSTEM_PROMPT}\n\n"
+        f"Client: {client['name']} ({body.client_id}) | Period: {target_period} | Readiness: {client['readiness_score']}%\n"
+        f"Missing Documents: {json.dumps(missing_summary.get('missing_documents', []))}\n"
+        f"Verified Evidence JSON: {json.dumps(evidence)}\n"
+        f"Question: {body.question}"
+    )
+    gemini_answer = generate_gemini_response(gemini_prompt)
+    if gemini_answer:
+        return {
+            "answer": gemini_answer,
+            "citations": [],
+            "evidence_ids": allowed_ids,
+            "review_required": True,
+            "mode": "live_gemini",
+        }
+
     # Honest deterministic fallback strictly from client evidence (never pretends to be live AI)
     if not evidence:
         missing = db.get_missing_documents_summary(body.client_id, period=target_period)
@@ -209,6 +235,16 @@ def assistant_summarize(body: AssistantSummarizeRequest):
             "review_required": True,
             "mode": "live_ai",
         }
+    gemini_summ = generate_gemini_response(
+        f"{ASK_CA360_SYSTEM_PROMPT}\n\nSummarize client {client['name']} ({target_period}, readiness {client['readiness_score']}%) using ONLY this evidence JSON: {json.dumps(evidence)}"
+    )
+    if gemini_summ:
+        return {
+            "summary": gemini_summ,
+            "evidence_ids": [e["finding_id"] for e in evidence],
+            "review_required": True,
+            "mode": "live_gemini",
+        }
     return {
         "summary": (
             f"{client['name']} ({target_period}): Readiness {client['readiness_score']}%, "
@@ -242,6 +278,16 @@ def assistant_followup(body: AssistantFollowupRequest):
             "review_required": True,
             "mode": "live_ai",
         }
+    gemini_draft = generate_gemini_response(
+        f"{ASK_CA360_SYSTEM_PROMPT}\n\nDraft a polite CA follow-up message for {client['name']} ({target_period}) requesting clarification strictly on: {json.dumps(evidence)}. Mark clearly as draft pending CA review."
+    )
+    if gemini_draft:
+        return {
+            "draft": gemini_draft,
+            "evidence_ids": [e["finding_id"] for e in evidence],
+            "review_required": True,
+            "mode": "live_gemini",
+        }
     items_desc = ", ".join(e["invoice_id"] or e["finding_id"] for e in evidence[:5]) or "pending checklist documents"
     return {
         "draft": (
@@ -253,6 +299,21 @@ def assistant_followup(body: AssistantFollowupRequest):
         "mode": "deterministic_fallback",
         "ai_service_status": status,
     }
+
+
+@router.post("/api/assistant/tts")
+def assistant_tts(body: AssistantTTSRequest):
+    audio_bytes, status = synthesize_elevenlabs_speech(body.text, voice_id=body.voice_id)
+    if audio_bytes:
+        return Response(
+            content=audio_bytes,
+            media_type="audio/mpeg",
+            headers={"X-CA360-TTS-Mode": status},
+        )
+    raise HTTPException(
+        status_code=503,
+        detail=f"ElevenLabs TTS unavailable ({status}); use browser speech fallback.",
+    )
 
 
 @router.post("/api/knowledge/search")

@@ -48,9 +48,9 @@ export async function apiUpload<T>(path: string, formData: FormData): Promise<T 
   return res.json() as Promise<T>;
 }
 
-export async function apiDownloadBlob(path: string): Promise<Blob | null> {
+export async function apiDownloadBlob(path: string, init?: RequestInit): Promise<Blob | null> {
   if (isDemoMode()) return null;
-  const res = await fetch(`${API_BASE}${path}`);
+  const res = await fetch(`${API_BASE}${path}`, init);
   if (!res.ok) throw new Error(`Download error ${res.status}`);
   return res.blob();
 }

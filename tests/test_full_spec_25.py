@@ -737,3 +737,29 @@ def test_section33_performance_benchmarks():
         assert result["summary"]["missing_in_2b"] == expected_missing
 
     print(f"SECTION33_BENCHMARK_MS={json.dumps(timings_ms)}")
+
+
+def test_elevenlabs_tts_and_key_redaction(monkeypatch: pytest.MonkeyPatch):
+    from app.backend.logging_config import redact_sensitive_text
+
+    sample_el_key = "sk_" + ("a" * 48)
+    monkeypatch.setenv("ELEVENLABS_API_KEY", sample_el_key)
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    assert "[REDACTED" in redact_sensitive_text(f"header xi-api-key={sample_el_key}")
+    assert sample_el_key not in redact_sensitive_text(f"failed key={sample_el_key}")
+    assert "[REDACTED_API_KEY]" in redact_sensitive_text(f"Authorization {sample_el_key}")
+
+    with TestClient(app) as client:
+        status = client.get("/api/system/status").json()
+        assert status["elevenlabs_configured"] is True
+        assert sample_el_key not in json.dumps(status)
+
+        monkeypatch.setattr("app.routes.assistant_reg.synthesize_elevenlabs_speech", lambda *args, **kwargs: (b"ID3FAKEAUDIO", "live_elevenlabs"))
+        ok = client.post("/api/assistant/tts", json={"text": "Invoice INV-002 has an INR 500 discrepancy."})
+        assert ok.status_code == 200
+        assert ok.headers["content-type"].startswith("audio/mpeg")
+        assert ok.content == b"ID3FAKEAUDIO"
+
+        monkeypatch.setattr("app.routes.assistant_reg.synthesize_elevenlabs_speech", lambda *args, **kwargs: (None, "elevenlabs_unavailable"))
+        fail = client.post("/api/assistant/tts", json={"text": "Fallback check"})
+        assert fail.status_code == 503

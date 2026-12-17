@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.ai.llm import check_ai_service_health, is_gemini_configured
+from app.ai.llm import check_ai_service_health, is_elevenlabs_configured, is_gemini_configured
 from app.backend.logging_config import setup_logging
 from app.config import get_cors_origins, get_settings
 from app.database import db
@@ -70,6 +70,7 @@ def health():
         "service": "CA360 AI",
         "as_of": datetime.now().strftime("%Y-%m-%d"),
         "gemini_configured": is_gemini_configured(),
+        "elevenlabs_configured": is_elevenlabs_configured(),
         "agents": [
             "CA360 Orchestrator",
             "Regulatory Research Agent",
@@ -99,6 +100,7 @@ def system_status():
         "database": {"connected": db_ok, "dialect": "sqlite", "clients_count": client_count},
         "ai_service": check_ai_service_health(),
         "gemini_configured": is_gemini_configured(),
+        "elevenlabs_configured": is_elevenlabs_configured(),
     }
 
 

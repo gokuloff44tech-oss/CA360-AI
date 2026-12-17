@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     cors_origins: str = ""
     gemini_api_key: str = ""
+    elevenlabs_api_key: str = ""
+    elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL"
 
 
 def get_settings() -> Settings:
@@ -49,6 +51,8 @@ def get_settings() -> Settings:
         log_level=(os.getenv("LOG_LEVEL") or "INFO").strip().upper(),
         cors_origins=(os.getenv("CORS_ORIGINS") or "").strip(),
         gemini_api_key=(os.getenv("GEMINI_API_KEY") or "").strip(),
+        elevenlabs_api_key=(os.getenv("ELEVENLABS_API_KEY") or "").strip(),
+        elevenlabs_voice_id=(os.getenv("ELEVENLABS_VOICE_ID") or "EXAVITQu4vr4xnSDxMaL").strip(),
     )
 
 

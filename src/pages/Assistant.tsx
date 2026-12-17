@@ -9,7 +9,7 @@ import { draftKey, useStore } from '@/store/useStore';
 import { answerQuestion } from '@/lib/recon';
 import { engagementChecklist } from '@/data/seed';
 import { toBackendPeriod } from '@/lib/backendSync';
-import { apiCall } from '@/lib/service';
+import { apiCall, apiDownloadBlob } from '@/lib/service';
 import type { ChatMessage, Conversation } from '@/types';
 
 const MODES: Conversation['mode'][] = ['Client Records', 'Regulatory Research', 'Document Analysis', 'General CA Assistance'];
@@ -50,6 +50,7 @@ export default function Assistant() {
   const [mode, setMode] = useState<Conversation['mode']>('Client Records');
   const scrollRef = useRef<HTMLDivElement>(null);
   const recogRef = useRef<SpeechRecognitionLike | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const client = s.clients.find(c => c.id === s.selectedClientId) ?? null;
   const conv = s.conversations.find(c => c.id === activeId);
@@ -125,7 +126,12 @@ export default function Assistant() {
               text: chat.answer,
               at: new Date().toISOString(),
               evidence: (chat.evidence_ids ?? []).map(eid => ({ label: `Finding ${eid}`, kind: 'gst' as const, refId: eid })),
-              source: chat.mode === 'live_ai' ? 'Live AI Microservice (FastAPI Gateway)' : 'Backend Evidence Fallback (FastAPI)',
+              source:
+                chat.mode === 'live_ai'
+                  ? 'Live AI Microservice (FastAPI Gateway)'
+                  : chat.mode === 'live_gemini'
+                    ? 'Google AI Studio (Gemini 2.5 Flash • Grounded)'
+                    : 'Backend Evidence Fallback (FastAPI)',
             };
             const c2 = useStore.getState().conversations.find(c => c.id === conv.id);
             s.updateConversation(conv.id, { messages: [...(c2?.messages ?? []), reply] });
@@ -183,9 +189,46 @@ export default function Assistant() {
     try { recog.start(); setListening(true); } catch { setMicError('Could not start the microphone. Please type your question instead.'); }
   };
 
-  const speak = (text: string) => {
+  const speak = async (text: string) => {
+    if (speaking) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    if (s.backendOnline) {
+      try {
+        setSpeaking(true);
+        const blob = await apiDownloadBlob('/api/assistant/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          audioRef.current = audio;
+          audio.onended = () => {
+            URL.revokeObjectURL(url);
+            audioRef.current = null;
+            setSpeaking(false);
+          };
+          audio.onerror = () => {
+            URL.revokeObjectURL(url);
+            audioRef.current = null;
+            setSpeaking(false);
+          };
+          await audio.play();
+          return;
+        }
+      } catch {
+        setSpeaking(false);
+      }
+    }
     if (!('speechSynthesis' in window)) return;
-    if (speaking) { window.speechSynthesis.cancel(); setSpeaking(false); return; }
     const u = new SpeechSynthesisUtterance(text);
     u.lang = voice;
     u.onend = () => setSpeaking(false);
