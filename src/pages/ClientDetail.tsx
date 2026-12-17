@@ -1,6 +1,7 @@
 import { ArrowLeft, Building2, Mail, MapPin, Phone } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import BackButton from '@/components/BackButton';
 import { Badge, Progress } from '@/components/ui';
 import { engagementChecklist, useStore } from '@/store/useStore';
 import { draftKey } from '@/store/useStore';
@@ -33,9 +34,7 @@ export default function ClientDetail() {
 
   return (
     <div className="animate-fade-in">
-      <button onClick={() => nav('/app/clients')} className="flex items-center gap-1.5 text-[12px] font-semibold text-ink-500 hover:text-primary-600 mb-3">
-        <ArrowLeft size={14} /> All clients
-      </button>
+      <BackButton fallback="/app/clients" label="All clients" />
 
       <div className="card p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
