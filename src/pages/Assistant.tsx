@@ -1,48 +1,23 @@
 import {
-  AlertCircle, ArrowUp, Bot, Check, CheckCircle2, Copy, ExternalLink,
-  Headphones, Key, Mic, Plus, Settings2, Sparkles, Square, Trash2,
-  User, Volume2, VolumeX,
+  AlertCircle, ArrowLeft, Check, CheckCircle2, ClipboardCheck, Copy,
+  ExternalLink, FileSpreadsheet, FileText, Landmark, Languages, Mic,
+  Paperclip, Plus, Scale, Send, ShieldCheck, Sparkles, Square, Volume2, X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Badge, Modal } from '@/components/ui';
 import { draftKey, useStore } from '@/store/useStore';
 import { answerQuestion } from '@/lib/recon';
 import { engagementChecklist } from '@/data/seed';
-import { toBackendPeriod } from '@/lib/backendSync';
-import { apiCall, apiDownloadBlob } from '@/lib/service';
-import type { ChatMessage, Conversation } from '@/types';
-
-const MODES: Conversation['mode'][] = ['Client Records', 'Regulatory Research', 'Document Analysis', 'General CA Assistance'];
+import { mapDocFromBackend, toBackendPeriod } from '@/lib/backendSync';
+import { apiCall, apiDownloadBlob, apiUpload, validateFile } from '@/lib/service';
+import { Modal } from '@/components/ui';
+import type { ChatMessage } from '@/types';
 
 const ELEVENLABS_VOICES = [
   { id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel (Calm & Clear)' },
   { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah (Warm & Natural)' },
   { id: 'FGY2WhTYpPnrIDTdsKH5', name: 'Laura (Empathetic)' },
   { id: 'AZnzlk1XvdvUeBnXmlld', name: 'Domi (Expressive)' },
-];
-
-const STARTER_CARDS = [
-  {
-    title: 'Explain this HackNorth Project',
-    subtitle: 'Architecture, GST engine & safety guardrails',
-    prompt: 'What is CA360 AI and how does it help CA firms?',
-  },
-  {
-    title: 'Investigate GST Discrepancy',
-    subtitle: 'Inspect INR 500 mismatch & missing INV-003',
-    prompt: 'Explain the INR 500 discrepancy and which invoices require attention.',
-  },
-  {
-    title: 'Walk Through Scenario A / B / C',
-    subtitle: 'See how 23,000 vs 17,500 updates dynamically',
-    prompt: 'Walk through Scenario A, B, and C for Kovai Precision',
-  },
-  {
-    title: 'Research Indian GST Rules',
-    subtitle: 'IMS impact on GSTR-3B ITC with official citations',
-    prompt: 'How does IMS affect GSTR-3B ITC claims?',
-  },
 ];
 
 /* Minimal typings for browser Web Speech API */
@@ -68,6 +43,38 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
+function CA360Avatar({
+  size = 44,
+  large = false,
+  speaking = false,
+  listening = false,
+}: {
+  size?: number;
+  large?: boolean;
+  speaking?: boolean;
+  listening?: boolean;
+}) {
+  return (
+    <div
+      className={`ca360-avatar relative flex items-center justify-center flex-shrink-0 ${large ? 'ca360-avatar-large' : ''} ${speaking ? 'ca360-speaking' : ''} ${listening ? 'ca360-listening' : ''}`}
+      style={{ width: size, height: size }}
+      aria-label="Ask CA360 AI assistant"
+    >
+      <div className="ca360-avatar-ring" />
+      <div className="ca360-hair" />
+      <div className="ca360-face">
+        <span className="ca360-brow left" />
+        <span className="ca360-brow right" />
+        <span className="ca360-eye left" />
+        <span className="ca360-eye right" />
+        <span className="ca360-mouth" />
+      </div>
+      <div className="ca360-shoulders"><span>CA</span></div>
+      {(speaking || listening) && <div className="ca360-wave" />}
+    </div>
+  );
+}
+
 function stripMarkdownForSpeech(text: string): string {
   return text
     .replace(/\*\*(.*?)\*\*/g, '$1')
@@ -79,58 +86,40 @@ function stripMarkdownForSpeech(text: string): string {
     .trim();
 }
 
-function renderInlineFormatting(line: string) {
-  const tokens = line.split(/(\*\*.*?\*\*|`[^`]+`)/g);
-  return tokens.map((tok, idx) => {
-    if (tok.startsWith('**') && tok.endsWith('**')) {
-      return <strong key={idx} className="font-semibold text-ink-900 dark:text-white">{tok.slice(2, -2)}</strong>;
+function renderMessageBody(content: string) {
+  return content.split('\n').map((line, j) => {
+    const trimmed = line.trim();
+    const parts = line.split(/(\*\*.*?\*\*|`[^`]+`)/g);
+    const formatted = parts.map((part, k) => {
+      if (part.startsWith('**') && part.endsWith('**')) return <strong key={k} className="font-bold text-white">{part.slice(2, -2)}</strong>;
+      if (part.startsWith('`') && part.endsWith('`')) return <code key={k} className="px-1.5 py-0.5 rounded bg-black/35 text-cyan-200 text-xs">{part.slice(1, -1)}</code>;
+      return <span key={k}>{part}</span>;
+    });
+    if (trimmed.startsWith('_') && trimmed.endsWith('_') && trimmed.length > 2) {
+      return <span key={j} className="block text-xs italic text-cyan-100/75 mt-1">{trimmed.slice(1, -1)}</span>;
     }
-    if (tok.startsWith('`') && tok.endsWith('`')) {
-      return <code key={idx} className="px-1.5 py-0.5 rounded bg-ink-200/70 dark:bg-navy-800 text-[12px] font-mono">{tok.slice(1, -1)}</code>;
-    }
-    return <span key={idx}>{tok}</span>;
+    return (
+      <span key={j} className="block min-h-[1.15em]">
+        {formatted}
+      </span>
+    );
   });
-}
-
-function FormattedMessage({ text }: { text: string }) {
-  const lines = text.split('\n');
-  return (
-    <div className="space-y-1.5 text-[13.5px] leading-relaxed">
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={i} className="h-1" />;
-        if (trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
-          return (
-            <div key={i} className="flex items-start gap-2 pl-1">
-              <span className="mt-2 h-1.5 w-1.5 rounded-full bg-primary-500 shrink-0" />
-              <span>{renderInlineFormatting(trimmed.slice(2))}</span>
-            </div>
-          );
-        }
-        if (trimmed.startsWith('_') && trimmed.endsWith('_') && trimmed.length > 2) {
-          return <p key={i} className="text-[12px] italic text-ink-500 dark:text-ink-300">{trimmed.slice(1, -1)}</p>;
-        }
-        return <p key={i}>{renderInlineFormatting(line)}</p>;
-      })}
-    </div>
-  );
 }
 
 export default function Assistant() {
   const s = useStore();
   const nav = useNavigate();
+  const [chatLang, setChatLang] = useState<'en' | 'ta'>('en');
   const [activeId, setActiveId] = useState(s.conversations[0]?.id ?? '');
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
-  const [micError, setMicError] = useState('');
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
-  const [ttsEngine, setTtsEngine] = useState<'elevenlabs' | 'browser' | null>(null);
-  const [voice, setVoice] = useState('en-IN');
-  const [mode, setMode] = useState<Conversation['mode']>('Client Records');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState('');
 
-  // SAMAM-style AI & Voice setup modal state
+  // Setup modal state
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupTab, setSetupTab] = useState<'gemini' | 'elevenlabs'>('gemini');
   const [geminiInput, setGeminiInput] = useState('');
@@ -139,6 +128,7 @@ export default function Assistant() {
   const [testingStatus, setTestingStatus] = useState(false);
   const [setupFeedback, setSetupFeedback] = useState<{ success: boolean; message: string } | null>(null);
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const recogRef = useRef<SpeechRecognitionLike | null>(null);
   const pauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -148,10 +138,30 @@ export default function Assistant() {
   const client = s.clients.find(c => c.id === s.selectedClientId) ?? null;
   const conv = s.conversations.find(c => c.id === activeId) ?? s.conversations[0];
   const recon = s.reconResults[draftKey(s.selectedClientId, s.financialYear)] ?? null;
+  const voiceSupported = useMemo(
+    () => typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window),
+    [],
+  );
+
+  // Welcome message matching SAMAM style when thread is empty
+  const displayMessages: ChatMessage[] = useMemo(() => {
+    if (conv && conv.messages.length > 0) return conv.messages;
+    return [
+      {
+        id: 'welcome',
+        role: 'assistant',
+        at: new Date().toISOString(),
+        text:
+          chatLang === 'ta'
+            ? `வணக்கம்! நான் **Ask CA360**, உங்கள் CA மற்றும் வரி உதவியாளர். இந்தத் திட்டம், GST reconciliation, விடுபட்ட ஆவணங்கள் குறித்து எதையும் கேளுங்கள் அல்லது கீழே கோப்புகளை attach செய்யுங்கள்!`
+            : `Hi! I'm **Ask CA360**, your AI Chartered Accountancy assistant grounded on this project & client workspace. Ask anything, tap the microphone to speak, or attach GST/PDF files below!`,
+      },
+    ];
+  }, [conv, chatLang]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [conv?.messages.length, busy]);
+  }, [displayMessages.length, busy]);
 
   useEffect(() => {
     return () => {
@@ -164,130 +174,117 @@ export default function Assistant() {
     };
   }, []);
 
-  const speechSupported = useMemo(
-    () => typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window),
-    [],
-  );
-
-  const stopSpeaking = () => {
+  const stopSpeaking = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
     }
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     setSpeakingMsgId(null);
-    setTtsEngine(null);
-  };
+  }, []);
 
-  const speak = async (msgId: string, rawText: string) => {
-    if (speakingMsgId === msgId) {
-      stopSpeaking();
-      return;
-    }
-    stopSpeaking();
-    const spokenText = stripMarkdownForSpeech(rawText);
-    if (!spokenText) return;
-
-    if (s.backendOnline) {
-      try {
-        setSpeakingMsgId(msgId);
-        setTtsEngine('elevenlabs');
-        const blob = await apiDownloadBlob('/api/assistant/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: spokenText.slice(0, 700), voice_id: s.elevenlabsVoiceId }),
-        });
-        if (blob && blob.size > 0) {
-          const url = URL.createObjectURL(blob);
-          const audio = new Audio(url);
-          audioRef.current = audio;
-          audio.onended = () => {
-            URL.revokeObjectURL(url);
-            audioRef.current = null;
-            setSpeakingMsgId(null);
-            setTtsEngine(null);
-          };
-          audio.onerror = () => {
-            URL.revokeObjectURL(url);
-            audioRef.current = null;
-            setSpeakingMsgId(null);
-            setTtsEngine(null);
-          };
-          await audio.play();
-          return;
-        }
-      } catch {
-        setSpeakingMsgId(null);
-        setTtsEngine(null);
+  const speak = useCallback(
+    async (msgId: string, rawText: string) => {
+      if (speakingMsgId === msgId) {
+        stopSpeaking();
+        return;
       }
-    }
+      stopSpeaking();
+      const spokenText = stripMarkdownForSpeech(rawText);
+      if (!spokenText) return;
 
-    if ('speechSynthesis' in window) {
-      const u = new SpeechSynthesisUtterance(spokenText);
-      u.lang = voice;
-      u.rate = 0.96;
-      u.onend = () => {
-        setSpeakingMsgId(null);
-        setTtsEngine(null);
-      };
-      setSpeakingMsgId(msgId);
-      setTtsEngine('browser');
-      window.speechSynthesis.speak(u);
-    }
-  };
-
-  const appendAssistantReply = async (convId: string, reply: ChatMessage) => {
-    const latestConv = useStore.getState().conversations.find(c => c.id === convId);
-    s.updateConversation(convId, { messages: [...(latestConv?.messages ?? []), reply] });
-    setBusy(false);
-    if (useStore.getState().voiceAutoPlay) {
-      await speak(reply.id, reply.text);
-    }
-  };
-
-  const send = async (text: string) => {
-    const q = text.trim();
-    if (!q || busy || !conv) return;
-    stopSpeaking();
-    const userMsg: ChatMessage = { id: `m${Date.now()}`, role: 'user', text: q, at: new Date().toISOString() };
-    const updatedHistory = [...conv.messages, userMsg];
-    s.updateConversation(conv.id, {
-      messages: updatedHistory,
-      title: conv.messages.length === 0 ? q.slice(0, 44) : conv.title,
-      mode,
-      clientId: s.selectedClientId,
-      period: s.financialYear,
-    });
-    setInput('');
-    setBusy(true);
-
-    if (s.backendOnline) {
-      try {
-        if (mode === 'Regulatory Research') {
-          const qa = await apiCall<{
-            answer?: string;
-            abstained?: boolean;
-            citations?: Array<{ source: string; document_type?: string; provision?: string; url?: string }>;
-          }>('/api/qa', {
+      if (s.backendOnline) {
+        try {
+          setSpeakingMsgId(msgId);
+          const blob = await apiDownloadBlob('/api/assistant/tts', {
             method: 'POST',
-            body: JSON.stringify({
-              question: q,
-              tax_year: `TY ${s.financialYear}`,
-              client_id: s.selectedClientId,
-            }),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: spokenText.slice(0, 700), voice_id: s.elevenlabsVoiceId }),
           });
-          if (qa?.answer) {
-            await appendAssistantReply(conv.id, {
-              id: `m${Date.now()}r`,
-              role: 'assistant',
-              text: qa.answer,
-              at: new Date().toISOString(),
-              citations: qa.citations,
-              source: `Regulatory RAG • ${qa.citations?.[0]?.document_type || 'Verified Sources'}`,
-            });
+          if (blob && blob.size > 0) {
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            audioRef.current = audio;
+            audio.onended = () => {
+              URL.revokeObjectURL(url);
+              audioRef.current = null;
+              setSpeakingMsgId(null);
+            };
+            audio.onerror = () => {
+              URL.revokeObjectURL(url);
+              audioRef.current = null;
+              setSpeakingMsgId(null);
+            };
+            await audio.play();
             return;
           }
-        } else {
+        } catch {
+          setSpeakingMsgId(null);
+        }
+      }
+
+      if ('speechSynthesis' in window) {
+        const u = new SpeechSynthesisUtterance(spokenText);
+        u.lang = chatLang === 'ta' ? 'ta-IN' : 'en-IN';
+        u.rate = 0.96;
+        u.onend = () => setSpeakingMsgId(null);
+        u.onerror = () => setSpeakingMsgId(null);
+        setSpeakingMsgId(msgId);
+        window.speechSynthesis.speak(u);
+      }
+    },
+    [chatLang, s.backendOnline, s.elevenlabsVoiceId, speakingMsgId, stopSpeaking],
+  );
+
+  const sendMessage = useCallback(
+    async (rawQuestion: string) => {
+      const q = rawQuestion.trim() || (attachedFile ? `Analyze this uploaded file: ${attachedFile.name}` : '');
+      if (!q || busy || !conv) return;
+      stopSpeaking();
+      setFileError('');
+
+      const fileToUpload = attachedFile;
+      setAttachedFile(null);
+      const userDisplay = fileToUpload ? `📎 ${fileToUpload.name}\n${q}` : q;
+      const userMsg: ChatMessage = { id: `m${Date.now()}`, role: 'user', text: userDisplay, at: new Date().toISOString() };
+      const updatedHistory = [...conv.messages, userMsg];
+      s.updateConversation(conv.id, {
+        messages: updatedHistory,
+        title: conv.messages.length === 0 ? q.slice(0, 40) : conv.title,
+        clientId: s.selectedClientId,
+        period: s.financialYear,
+      });
+      setInput('');
+      setBusy(true);
+
+      let uploadedDocId: string | undefined;
+      if (fileToUpload && s.backendOnline) {
+        try {
+          const form = new FormData();
+          form.append('client_id', s.selectedClientId);
+          form.append('period', toBackendPeriod('November', s.financialYear));
+          form.append('financial_year', s.financialYear);
+          form.append('file', fileToUpload, fileToUpload.name);
+          const up = await apiUpload<{ document?: Record<string, unknown>; canonical_status?: string; flags?: Array<{ message?: string }> }>(
+            '/api/documents/upload',
+            form,
+          );
+          if (up?.document) {
+            uploadedDocId = String(up.document.id);
+            const mapped = mapDocFromBackend(
+              { ...up.document, canonical_status: up.canonical_status, flags: up.flags },
+              s.financialYear,
+            );
+            if (!s.documents.some(d => d.id === mapped.id)) s.addDocument(mapped);
+          }
+        } catch (err) {
+          setFileError(`File upload failed: ${(err as Error).message}`);
+        }
+      }
+
+      let reply: ChatMessage | null = null;
+      if (s.backendOnline) {
+        try {
           const chat = await apiCall<{
             answer?: string;
             evidence_ids?: string[];
@@ -300,10 +297,11 @@ export default function Assistant() {
               period: toBackendPeriod('November', s.financialYear),
               question: q,
               history: updatedHistory.slice(-6).map(m => ({ role: m.role, text: m.text })),
+              attached_document_id: uploadedDocId,
             }),
           });
           if (chat?.answer) {
-            await appendAssistantReply(conv.id, {
+            reply = {
               id: `m${Date.now()}r`,
               role: 'assistant',
               text: chat.answer,
@@ -311,65 +309,65 @@ export default function Assistant() {
               evidence: (chat.evidence_ids ?? []).map(eid => ({ label: `Finding ${eid}`, kind: 'gst' as const, refId: eid })),
               citations: chat.citations,
               source:
-                chat.mode === 'live_ai'
-                  ? 'Live AI Microservice (FastAPI Gateway)'
-                  : chat.mode === 'live_gemini'
-                    ? 'Google AI Studio (Gemini • Grounded)'
+                chat.mode === 'live_gemini'
+                  ? 'Google Gemini 3.5 Flash • Grounded'
+                  : chat.mode === 'live_ai'
+                    ? 'AI Gateway'
                     : 'CA360 Trained Knowledge + SQLite RAG',
-            });
-            return;
+            };
           }
+        } catch {
+          // fall back cleanly below
         }
-      } catch {
-        // gracefully fall back to in-browser workspace analyzer
       }
-    }
 
-    setTimeout(() => {
-      const { text: answer, evidence, source } = answerQuestion(q, {
-        client,
-        recon,
-        docs: s.documents.filter(d => d.clientId === s.selectedClientId).map(d => ({ category: d.category, status: d.status, fileName: d.fileName })),
-        missingDocs: getMissing(s, client?.id ?? ''),
-        tasks: s.tasks,
-        audit: s.auditFindings,
-      });
-      void appendAssistantReply(conv.id, {
-        id: `m${Date.now()}r`,
-        role: 'assistant',
-        text: answer,
-        at: new Date().toISOString(),
-        evidence,
-        source,
-      });
-    }, 300);
-  };
+      if (!reply) {
+        const local = answerQuestion(q, {
+          client,
+          recon,
+          docs: s.documents.filter(d => d.clientId === s.selectedClientId).map(d => ({ category: d.category, status: d.status, fileName: d.fileName })),
+          missingDocs: getMissing(s, client?.id ?? ''),
+          tasks: s.tasks,
+          audit: s.auditFindings,
+        });
+        reply = {
+          id: `m${Date.now()}r`,
+          role: 'assistant',
+          text: local.text,
+          at: new Date().toISOString(),
+          evidence: local.evidence,
+          source: local.source,
+        };
+      }
 
-  const toggleMic = () => {
+      const latestConv = useStore.getState().conversations.find(c => c.id === conv.id);
+      s.updateConversation(conv.id, { messages: [...(latestConv?.messages ?? []), reply] });
+      setBusy(false);
+      if (useStore.getState().voiceAutoPlay) {
+        await speak(reply.id, reply.text);
+      }
+    },
+    [attachedFile, busy, client, conv, recon, s, speak, stopSpeaking],
+  );
+
+  const startListening = useCallback(() => {
     if (listening) {
       if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
       recogRef.current?.stop();
       setListening(false);
       return;
     }
-    if (!speechSupported) {
-      setMicError('Speech recognition is unavailable in this browser. Type your question below instead.');
-      return;
-    }
-    setMicError('');
-    voiceFinalRef.current = '';
     const Ctor = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionLike;
     };
     const Rec = Ctor.SpeechRecognition ?? Ctor.webkitSpeechRecognition;
-    if (!Rec) {
-      setMicError('Speech recognition is unavailable. Please type your question instead.');
-      return;
-    }
+    if (!Rec) return;
+    if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
+    voiceFinalRef.current = '';
     const recog = new Rec();
     recogRef.current = recog;
-    recog.lang = voice;
+    recog.lang = chatLang === 'ta' ? 'ta-IN' : 'en-IN';
     recog.continuous = true;
     recog.interimResults = true;
     recog.onresult = e => {
@@ -380,12 +378,9 @@ export default function Assistant() {
         if (e.results[idx]?.isFinal) finalChunk += `${transcript} `;
         else interimChunk += transcript;
       }
-      if (finalChunk.trim()) {
-        voiceFinalRef.current = `${voiceFinalRef.current} ${finalChunk}`.trim();
-      }
+      if (finalChunk.trim()) voiceFinalRef.current = `${voiceFinalRef.current} ${finalChunk}`.trim();
       const combined = `${voiceFinalRef.current} ${interimChunk}`.trim();
       setInput(combined);
-
       if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
       if (combined) {
         pauseTimerRef.current = setTimeout(() => {
@@ -394,28 +389,42 @@ export default function Assistant() {
             recog.stop();
             voiceFinalRef.current = '';
             setInput('');
-            void send(toSend);
+            void sendMessage(toSend);
           }
         }, 1400);
       }
     };
-    recog.onerror = e => {
-      if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
-      setMicError(
-        e.error === 'not-allowed'
-          ? 'Microphone permission denied. Allow microphone access in browser settings and retry.'
-          : `Voice input error: ${e.error}. Type your question below instead.`,
-      );
-      setListening(false);
-    };
+    recog.onerror = () => setListening(false);
     recog.onend = () => setListening(false);
     try {
       recog.start();
       setListening(true);
     } catch {
-      setMicError('Could not start the microphone. Type your question below instead.');
+      setListening(false);
     }
-  };
+  }, [chatLang, listening, sendMessage]);
+
+  const segments = chatLang === 'ta'
+    ? [
+        ['CA360 பற்றி', 'CA360 AI என்றால் என்ன?', Sparkles],
+        ['GST ஒப்பீடு', 'Which invoices require attention?', Scale],
+        ['Scenario A/B/C', 'Walk through Scenario A, B, and C', FileSpreadsheet],
+        ['Duplicate Check', 'How does duplicate detection work?', Copy],
+        ['விடுபட்ட ஆவணங்கள்', 'Which documents are missing?', FileText],
+        ['Audit Checks', 'What checks does Audit & Verification run?', ShieldCheck],
+        ['CA Review', 'How does the CA review workflow work?', ClipboardCheck],
+        ['GST விதிகள் (IMS)', 'How does IMS affect GSTR-3B ITC claims?', Landmark],
+      ] as const
+    : [
+        ['About CA360 AI', 'What is CA360 AI and how does it help CA firms?', Sparkles],
+        ['GST Recon', 'Explain the INR 500 discrepancy and which invoices require attention.', Scale],
+        ['Scenarios A/B/C', 'Walk through Scenario A, B, and C for Kovai Precision', FileSpreadsheet],
+        ['Duplicate Check', 'How does duplicate detection work?', Copy],
+        ['Missing Docs', 'Which documents are missing?', FileText],
+        ['Audit Checks', 'What checks does Audit & Verification run?', ShieldCheck],
+        ['Human Review', 'How does the CA review workflow work?', ClipboardCheck],
+        ['GST IMS Rules', 'How does IMS affect GSTR-3B ITC claims?', Landmark],
+      ] as const;
 
   const handleTestKey = async () => {
     setTestingStatus(true);
@@ -457,366 +466,338 @@ export default function Assistant() {
     setTestingStatus(false);
   };
 
-  return (
-    <div className="animate-fade-in flex flex-col lg:flex-row gap-4 h-[calc(100vh-8.2rem)]">
-      {/* Left ChatGPT-style thread & workspace rail */}
-      <aside className="lg:w-68 shrink-0 flex flex-col gap-2.5 overflow-y-auto">
-        <button
-          className="btn-primary w-full !justify-start"
-          onClick={() => {
-            const id = s.addConversation();
-            setActiveId(id);
-          }}
-        >
-          <Plus size={16} /> New Chat
-        </button>
+  const activeSpeaking = Boolean(speakingMsgId);
 
-        <div className="card p-2 space-y-1 max-h-56 lg:max-h-64 overflow-y-auto">
-          <div className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-ink-400">Recent Chats</div>
-          {s.conversations.map(c => (
+  return (
+    <div className="fixed inset-0 z-[100] flex flex-col bg-[#071025] text-white overflow-hidden" style={{ height: '100dvh', width: '100vw' }}>
+      {/* SAMAM-style Gradient Header Bar */}
+      <div className="flex items-center justify-between bg-gradient-to-r from-[#080d24] via-[#25105d] to-[#063d55] px-4 py-3 flex-shrink-0 border-b border-white/10">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            onClick={() => { stopSpeaking(); nav('/app'); }}
+            className="flex-shrink-0 p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white"
+            aria-label="Back to Workspace"
+            title="Back to Workspace"
+          >
+            <ArrowLeft size={19} />
+          </button>
+          <CA360Avatar size={44} large speaking={activeSpeaking} listening={listening} />
+          <div className="min-w-0">
+            <p className="font-black text-white text-base leading-none truncate">Ask CA360</p>
+            <p className="text-cyan-100/75 text-[11.5px] mt-1 truncate">
+              {client?.name ?? 'CA Workspace'} • GST • Audit • Guidance
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+          <select
+            value={s.selectedClientId}
+            onChange={e => s.setClient(e.target.value)}
+            className="hidden md:block px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs text-cyan-100 focus:outline-none"
+            title="Switch active client"
+          >
+            {s.clients.filter(c => c.status !== 'Archived').map(c => (
+              <option key={c.id} value={c.id} className="bg-[#09152e] text-white">{c.name}</option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSetupFeedback(null);
+              setVoiceIdInput(s.elevenlabsVoiceId);
+              setSetupOpen(true);
+            }}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
+              s.geminiEnabled || s.elevenlabsEnabled
+                ? 'bg-gradient-to-r from-violet-500/25 to-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/40'
+                : 'bg-white/10 text-white/80 hover:bg-white/20'
+            }`}
+          >
+            <Sparkles size={12} className="text-cyan-300" />
+            <span className="hidden sm:inline">
+              {s.geminiEnabled && s.elevenlabsEnabled ? 'AI + Voice Active' : 'Connect AI / Voice'}
+            </span>
+          </button>
+
+          <button
+            onClick={() => {
+              if (activeSpeaking) stopSpeaking();
+              s.setVoiceAutoPlay(!s.voiceAutoPlay);
+            }}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
+              s.voiceAutoPlay
+                ? 'bg-violet-400/20 text-violet-200 ring-1 ring-violet-300/40'
+                : 'bg-white/10 text-white/70'
+            }`}
+          >
+            <Volume2 size={13} className="inline mr-1" />
+            {s.voiceAutoPlay ? (s.elevenlabsEnabled ? 'ElevenLabs On' : 'Voice On') : 'Voice Off'}
+          </button>
+
+          <button
+            onClick={() => setChatLang(chatLang === 'en' ? 'ta' : 'en')}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium"
+          >
+            <Languages size={14} /> {chatLang === 'en' ? 'தமிழ்' : 'English'}
+          </button>
+
+          <button
+            onClick={() => {
+              const id = s.addConversation();
+              setActiveId(id);
+            }}
+            className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium"
+            title="Start new chat"
+          >
+            <Plus size={14} /> New
+          </button>
+
+          <button
+            onClick={() => { stopSpeaking(); nav('/app'); }}
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white"
+            aria-label="Close Ask CA360"
+          >
+            <X size={18} />
+          </button>
+        </div>
+      </div>
+
+      {/* SAMAM-style Center Hero Animated Voice Stage */}
+      {(conv?.messages.length ?? 0) === 0 && (
+        <div className="ca360-center-stage flex-shrink-0">
+          <div className="ca360-orbit ca360-orbit-one" />
+          <div className="ca360-orbit ca360-orbit-two" />
+          <div className="ca360-center-avatar">
+            <CA360Avatar size={150} large speaking={activeSpeaking} listening={listening} />
+          </div>
+          <div className="ca360-status">
+            {listening
+              ? chatLang === 'ta' ? 'CA360 கேட்கிறார்…' : 'CA360 is listening…'
+              : activeSpeaking
+                ? s.elevenlabsEnabled ? 'CA360 speaking (ElevenLabs AI)…' : 'CA360 is speaking…'
+                : chatLang === 'ta' ? 'CA360 உடன் பேசுங்கள்' : 'Talk with CA360'}
+          </div>
+          <div className="flex items-center justify-center gap-3 mt-3 relative z-[3]">
+            {voiceSupported && (
+              <button
+                onClick={startListening}
+                className={`ca360-mic-button ${listening ? 'active' : ''}`}
+                aria-label={listening ? 'Stop listening' : 'Speak to CA360'}
+              >
+                {listening ? <Square size={20} /> : <Mic size={22} />}
+              </button>
+            )}
+            {activeSpeaking && (
+              <button onClick={stopSpeaking} className="ca360-stop-button" aria-label="Stop speech">
+                <Square size={17} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Horizontal Quick Knowledge Segment Pills */}
+      <div className="px-4 pt-2.5 pb-2 bg-[#08142b] border-b border-white/10 flex-shrink-0">
+        <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar max-w-5xl mx-auto">
+          {segments.map(([label, prompt, Icon]) => (
             <button
-              key={c.id}
-              onClick={() => setActiveId(c.id)}
-              className={`w-full text-left rounded-lg px-2.5 py-2 text-[12.5px] group flex items-center gap-2 transition ${
-                c.id === conv?.id
-                  ? 'bg-primary-50 dark:bg-navy-700 text-primary-700 dark:text-white font-semibold'
-                  : 'text-ink-600 dark:text-ink-300 hover:bg-ink-100 dark:hover:bg-navy-700'
-              }`}
+              key={label}
+              onClick={() => void sendMessage(prompt)}
+              className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[.05] ring-1 ring-white/10 hover:bg-cyan-400/10 hover:ring-cyan-300/30 text-xs font-semibold text-slate-200 transition-all"
             >
-              <Bot size={13} className="shrink-0 opacity-70" />
-              <span className="truncate flex-1">{c.title}</span>
-              {s.conversations.length > 1 && (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  className="opacity-0 group-hover:opacity-100 text-ink-400 hover:text-red-500"
-                  onClick={e => {
-                    e.stopPropagation();
-                    s.deleteConversation(c.id);
-                    if (activeId === c.id) {
-                      setActiveId(s.conversations.find(x => x.id !== c.id)?.id ?? '');
-                    }
-                  }}
-                >
-                  <Trash2 size={13} />
-                </span>
-              )}
+              <Icon size={14} className="text-cyan-300" /> {label}
             </button>
           ))}
         </div>
+      </div>
 
-        <div className="card p-3 space-y-2.5">
-          <div className="text-[10.5px] font-semibold uppercase tracking-wide text-ink-400">Grounding Context</div>
-          <div>
-            <label className="label">Active Client</label>
-            <select className="input !h-9 !text-[12.5px]" value={s.selectedClientId} onChange={e => s.setClient(e.target.value)}>
-              {s.clients.filter(c => c.status !== 'Archived').map(c => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="label">Assistant Mode</label>
-            <select className="input !h-9 !text-[12.5px]" value={mode} onChange={e => setMode(e.target.value as Conversation['mode'])}>
-              {MODES.map(m => <option key={m}>{m}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label">Financial Year</label>
-            <select className="input !h-9 !text-[12.5px]" value={s.financialYear} onChange={e => s.setYear(e.target.value)}>
-              <option value="2026-27">FY 2026–27</option>
-              <option value="2025-26">FY 2025–26</option>
-            </select>
-          </div>
-          <label className="flex items-center justify-between pt-1 cursor-pointer select-none">
-            <span className="text-[12px] font-medium text-ink-700 dark:text-ink-200 flex items-center gap-1.5">
-              <Headphones size={14} className="text-primary-500" /> Auto Voice Replies
-            </span>
-            <input
-              type="checkbox"
-              checked={s.voiceAutoPlay}
-              onChange={e => s.setVoiceAutoPlay(e.target.checked)}
-              className="h-4 w-4 accent-primary-600"
-            />
-          </label>
-        </div>
-      </aside>
-
-      {/* Main ChatGPT-style conversation panel */}
-      <section className="card flex-1 flex flex-col min-h-0 overflow-hidden">
-        {/* Top chat model / voice / setup header */}
-        <div className="border-b border-ink-200 dark:border-navy-600 px-4 lg:px-6 py-3 flex flex-wrap items-center justify-between gap-2 bg-white/60 dark:bg-navy-800/60">
-          <div className="flex items-center gap-2.5">
-            <span className="h-8 w-8 rounded-xl bg-navy-900 text-white flex items-center justify-center">
-              <Sparkles size={15} className="text-primary-300" />
-            </span>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[14px] font-bold text-ink-900 dark:text-white">Ask CA360</span>
-                <Badge tone={s.geminiEnabled ? 'green' : 'blue'}>
-                  {s.geminiEnabled ? 'Gemini Live + Project RAG' : 'Trained Project + SQLite RAG'}
-                </Badge>
-                {s.elevenlabsEnabled && <Badge tone="teal">ElevenLabs Voice Active</Badge>}
-              </div>
-              <p className="text-[11px] text-ink-500">
-                Grounded on {client?.name ?? 'workspace'} • FY {s.financialYear} • Voice {s.voiceAutoPlay ? 'ON' : 'OFF'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {speakingMsgId && (
-              <button className="btn-secondary !h-8 !text-[12px] text-primary-600" onClick={stopSpeaking}>
-                <VolumeX size={14} /> Stop {ttsEngine === 'elevenlabs' ? 'ElevenLabs' : 'Voice'}
-              </button>
-            )}
-            <button
-              onClick={() => s.setVoiceAutoPlay(!s.voiceAutoPlay)}
-              className={`h-8 px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5 border transition ${
-                s.voiceAutoPlay
-                  ? 'bg-navy-900 text-white border-navy-900'
-                  : 'bg-white dark:bg-navy-800 text-ink-600 dark:text-ink-200 border-ink-200 dark:border-navy-600'
-              }`}
-              title="Automatically speak responses with ElevenLabs voice"
-            >
-              <Volume2 size={13} /> {s.voiceAutoPlay ? 'Voice: ON' : 'Voice: OFF'}
-            </button>
-            <button
-              onClick={() => {
-                setSetupFeedback(null);
-                setVoiceIdInput(s.elevenlabsVoiceId);
-                setSetupOpen(true);
-              }}
-              className="btn-secondary !h-8 !px-3 !text-[12px]"
-              title="Configure Google Gemini API Key and ElevenLabs Voice"
-            >
-              <Settings2 size={14} /> AI & Voice Setup
-            </button>
-          </div>
-        </div>
-
-        {/* Scrollable ChatGPT-style thread */}
-        <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 lg:px-8 py-6">
-          <div className="mx-auto max-w-3xl space-y-6">
-            {(!conv || conv.messages.length === 0) && (
-              <div className="py-6 text-center">
-                <div className="h-14 w-14 rounded-2xl bg-navy-900 text-white flex items-center justify-center mx-auto shadow-soft">
-                  <Bot size={26} className="text-primary-300" />
-                </div>
-                <h2 className="mt-4 text-[20px] font-bold text-ink-900 dark:text-white">
-                  How can I help with {client?.name ?? 'CA360 AI'} today?
-                </h2>
-                <p className="mt-1.5 text-[13px] text-ink-500 max-w-lg mx-auto">
-                  Trained on CA360 AI project workflows, live GST reconciliations, missing documents, verified Indian tax rules, and ElevenLabs AI voice (English, Tamil & Tanglish).
-                </p>
-
-                <div className="mt-6 grid sm:grid-cols-2 gap-3 text-left">
-                  {STARTER_CARDS.map(card => (
-                    <button
-                      key={card.title}
-                      onClick={() => void send(card.prompt)}
-                      className="rounded-xl border border-ink-200 dark:border-navy-600 bg-white dark:bg-navy-800/80 p-3.5 hover:border-primary-500 hover:shadow-soft transition group"
-                    >
-                      <div className="text-[13px] font-semibold text-ink-900 dark:text-white group-hover:text-primary-600">
-                        {card.title}
-                      </div>
-                      <div className="text-[11.5px] text-ink-500 mt-0.5">{card.subtitle}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {conv?.messages.map(m => (
-              <div key={m.id} className={`flex items-start gap-3 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                {m.role === 'assistant' && (
-                  <span className="h-8 w-8 rounded-full bg-navy-900 text-white flex items-center justify-center shrink-0 mt-0.5">
-                    <Bot size={15} className="text-primary-300" />
-                  </span>
-                )}
-
-                <div
-                  className={
-                    m.role === 'user'
-                      ? 'max-w-[82%] rounded-2xl rounded-tr-sm bg-navy-900 text-white px-4 py-3 text-[13.5px] leading-relaxed'
-                      : 'flex-1 max-w-[90%] rounded-2xl rounded-tl-sm bg-ink-100/80 dark:bg-navy-700/80 text-ink-900 dark:text-white px-4 py-3.5'
-                  }
-                >
-                  {m.role === 'user' ? (
-                    <p className="whitespace-pre-line">{m.text}</p>
-                  ) : (
-                    <>
-                      <FormattedMessage text={m.text} />
-
-                      {m.evidence && m.evidence.length > 0 && (
-                        <div className="mt-3 pt-2.5 border-t border-black/10 dark:border-white/10">
-                          <div className="text-[10.5px] font-semibold uppercase text-ink-500 dark:text-ink-300">Workspace Evidence</div>
-                          <div className="mt-1.5 flex flex-wrap gap-1.5">
-                            {m.evidence.map((ev, i) => (
-                              <button
-                                key={i}
-                                onClick={() => nav(ev.kind === 'gst' ? '/app/gst' : ev.kind === 'audit' ? '/app/audit' : ev.kind === 'doc' ? '/app/documents' : '/app/tasks')}
-                                className="rounded-full bg-white dark:bg-navy-800 border border-ink-200 dark:border-navy-600 px-2.5 py-1 text-[11px] font-medium text-primary-600 hover:border-primary-500 transition"
-                              >
-                                {ev.label} ↗
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {m.citations && m.citations.length > 0 && (
-                        <div className="mt-2.5 flex flex-wrap gap-1.5">
-                          {m.citations.map((cit, idx) => (
-                            <a
-                              key={idx}
-                              href={cit.url || 'https://cbic-gst.gov.in'}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-navy-800 border border-emerald-200 dark:border-navy-600 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:underline"
-                            >
-                              {cit.document_type || cit.source} <ExternalLink size={11} />
-                            </a>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="mt-3 pt-2 border-t border-black/5 dark:border-white/10 flex flex-wrap items-center gap-2">
-                        <button
-                          className="btn-ghost !h-7 !px-2 !text-[11.5px]"
-                          onClick={() => void speak(m.id, m.text)}
-                        >
-                          {speakingMsgId === m.id ? <VolumeX size={13} /> : <Volume2 size={13} />}
-                          {speakingMsgId === m.id ? 'Stop audio' : s.elevenlabsEnabled ? 'Speak (ElevenLabs)' : 'Read aloud'}
-                        </button>
-                        <button
-                          className="btn-ghost !h-7 !px-2 !text-[11.5px]"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(m.text);
-                            setCopiedId(m.id);
-                            setTimeout(() => setCopiedId(null), 1500);
-                          }}
-                        >
-                          {copiedId === m.id ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                          {copiedId === m.id ? 'Copied' : 'Copy'}
-                        </button>
-                        {m.source && <span className="ml-auto text-[10.5px] text-ink-400">{m.source}</span>}
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                {m.role === 'user' && (
-                  <span className="h-8 w-8 rounded-full bg-primary-600 text-white flex items-center justify-center shrink-0 mt-0.5">
-                    <User size={15} />
-                  </span>
-                )}
-              </div>
-            ))}
-
-            {busy && (
-              <div className="flex items-start gap-3">
-                <span className="h-8 w-8 rounded-full bg-navy-900 text-white flex items-center justify-center shrink-0">
-                  <Bot size={15} className="text-primary-300" />
-                </span>
-                <div className="rounded-2xl bg-ink-100 dark:bg-navy-700 px-4 py-3 flex items-center gap-2">
-                  <span className="flex gap-1">
-                    {[0, 1, 2].map(i => (
-                      <span key={i} className="h-2 w-2 rounded-full bg-primary-500 animate-bounce" style={{ animationDelay: `${i * 120}ms` }} />
-                    ))}
-                  </span>
-                  <span className="text-[12px] text-ink-500">Thinking with CA360 knowledge…</span>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Bottom ChatGPT-style floating composer */}
-        <div className="border-t border-ink-200 dark:border-navy-600 px-4 lg:px-8 py-3 bg-white/70 dark:bg-navy-800/70">
-          <div className="mx-auto max-w-3xl">
-            {micError && (
-              <p className="mb-2 text-[12px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{micError}</p>
-            )}
-            {listening && (
-              <p className="mb-2 text-[12px] text-primary-600 flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse" />
-                Listening ({voice})… speak naturally and pause briefly to send automatically.
-              </p>
-            )}
-            {speakingMsgId && (
-              <p className="mb-2 text-[12px] text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-                <Volume2 size={14} className="animate-pulse" />
-                Speaking via {ttsEngine === 'elevenlabs' ? 'ElevenLabs AI Voice' : 'browser speech'}…
-              </p>
-            )}
-
-            <div className="flex items-end gap-2 rounded-2xl border border-ink-200 dark:border-navy-600 bg-white dark:bg-navy-900 p-2 shadow-soft focus-within:border-primary-500 transition">
-              <textarea
-                value={input}
-                onChange={e => setInput(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void send(input);
-                  }
-                }}
-                placeholder={`Ask CA360 anything about this project or ${client?.name ?? 'your client'}…`}
-                className="flex-1 bg-transparent px-2 py-2 text-[13.5px] text-ink-900 dark:text-white placeholder:text-ink-400 focus:outline-none resize-none max-h-32"
-                rows={1}
-              />
-              <select
-                value={voice}
-                onChange={e => setVoice(e.target.value)}
-                className="hidden sm:block h-9 rounded-xl border border-ink-200 dark:border-navy-600 bg-ink-50 dark:bg-navy-800 text-[11.5px] px-2 text-ink-600 dark:text-ink-300"
-                title="Voice recognition language"
-              >
-                <option value="en-IN">en-IN</option>
-                <option value="ta-IN">ta-IN</option>
-              </select>
-              <button
-                onClick={toggleMic}
-                className={`h-9 w-9 rounded-xl flex items-center justify-center transition ${
-                  listening
-                    ? 'bg-red-500 text-white animate-pulse'
-                    : 'bg-ink-100 dark:bg-navy-800 text-ink-700 dark:text-ink-200 hover:bg-ink-200'
-                }`}
-                title="Speak to Ask CA360"
-              >
-                <Mic size={17} />
-              </button>
-              {busy ? (
-                <button
-                  onClick={() => setBusy(false)}
-                  className="h-9 px-3 rounded-xl bg-ink-200 dark:bg-navy-700 text-ink-800 dark:text-white flex items-center justify-center"
-                  title="Stop waiting"
-                >
-                  <Square size={15} />
-                </button>
-              ) : (
-                <button
-                  onClick={() => void send(input)}
-                  disabled={!input.trim()}
-                  className="h-9 w-9 rounded-xl bg-navy-900 text-white disabled:opacity-40 flex items-center justify-center hover:bg-navy-800 transition"
-                  title="Send message"
-                >
-                  <ArrowUp size={17} />
-                </button>
+      {/* Conversation Thread */}
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5 bg-[#061022]">
+        <div className="max-w-4xl mx-auto space-y-3.5">
+          {displayMessages.map((msg, idx) => (
+            <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              {msg.role === 'assistant' && (
+                <CA360Avatar size={34} speaking={speakingMsgId === msg.id || (activeSpeaking && idx === displayMessages.length - 1)} />
               )}
-            </div>
-            <div className="mt-1.5 flex items-center justify-between text-[11px] text-ink-400 px-1">
-              <span>Ask CA360 answers from verified CA360 project training & SQLite workspace evidence.</span>
-              <span className="hidden sm:inline">Shift+Enter for new line</span>
-            </div>
-          </div>
-        </div>
-      </section>
+              <div
+                className={`max-w-[84%] px-4 py-3 rounded-2xl text-sm leading-relaxed ${
+                  msg.role === 'user'
+                    ? 'bg-gradient-to-r from-violet-600 to-cyan-500 text-white rounded-br-md ml-2 shadow-md whitespace-pre-line'
+                    : 'bg-white/[.07] text-slate-100 rounded-bl-md ml-2 border border-white/10 shadow-sm'
+                }`}
+              >
+                {msg.role === 'user' ? msg.text : renderMessageBody(msg.text)}
 
-      {/* SAMAM-style AI & ElevenLabs Voice Setup Modal */}
+                {msg.evidence && msg.evidence.length > 0 && (
+                  <div className="mt-2.5 pt-2 border-t border-white/10 flex flex-wrap gap-1.5">
+                    {msg.evidence.map((ev, k) => (
+                      <button
+                        key={k}
+                        onClick={() => { stopSpeaking(); nav(ev.kind === 'gst' ? '/app/gst' : ev.kind === 'doc' ? '/app/documents' : '/app/tasks'); }}
+                        className="rounded-full bg-white/10 border border-cyan-400/30 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                      >
+                        {ev.label} ↗
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {msg.citations && msg.citations.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {msg.citations.map((cit, k) => (
+                      <a
+                        key={k}
+                        href={cit.url || 'https://cbic-gst.gov.in'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] text-emerald-200 hover:underline"
+                      >
+                        {cit.document_type || cit.source} <ExternalLink size={10} />
+                      </a>
+                    ))}
+                  </div>
+                )}
+
+                {msg.role === 'assistant' && msg.id !== 'welcome' && (
+                  <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center gap-3 text-[11px] text-slate-400">
+                    <button onClick={() => void speak(msg.id, msg.text)} className="hover:text-cyan-300 inline-flex items-center gap-1">
+                      <Volume2 size={12} /> {speakingMsgId === msg.id ? 'Stop' : 'Speak'}
+                    </button>
+                    <button
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(msg.text);
+                        setCopiedId(msg.id);
+                        setTimeout(() => setCopiedId(null), 1500);
+                      }}
+                      className="hover:text-cyan-300 inline-flex items-center gap-1"
+                    >
+                      {copiedId === msg.id ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                      {copiedId === msg.id ? 'Copied' : 'Copy'}
+                    </button>
+                    {msg.source && <span className="ml-auto text-[10px] text-slate-500">{msg.source}</span>}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+
+          {busy && (
+            <div className="flex items-center gap-2">
+              <CA360Avatar size={34} speaking={activeSpeaking} />
+              <div className="bg-white/[.07] border border-white/10 rounded-2xl rounded-bl-md px-4 py-3 flex gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-cyan-300 animate-bounce" />
+                <span className="w-2 h-2 rounded-full bg-violet-400 animate-bounce" style={{ animationDelay: '0.15s' }} />
+                <span className="w-2 h-2 rounded-full bg-fuchsia-400 animate-bounce" style={{ animationDelay: '0.3s' }} />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Chatbox Input Bar WITH File Attach + Input + Mic + Send */}
+      <div className="border-t border-white/10 bg-[#07152c] px-3 py-2.5 flex-shrink-0">
+        <div className="max-w-4xl mx-auto">
+          {fileError && <p className="mb-1.5 text-xs text-rose-300">{fileError}</p>}
+          {attachedFile && (
+            <div className="mb-2 inline-flex items-center gap-2 rounded-xl bg-cyan-500/15 border border-cyan-400/30 px-3 py-1.5 text-xs text-cyan-200">
+              <Paperclip size={13} />
+              <span>{attachedFile.name} ({(attachedFile.size / 1024).toFixed(1)} KB)</span>
+              <button onClick={() => setAttachedFile(null)} className="hover:text-white" aria-label="Remove file"><X size={13} /></button>
+            </div>
+          )}
+
+          <form
+            onSubmit={e => {
+              e.preventDefault();
+              void sendMessage(input);
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.csv,.xlsx,.xls,.txt,.json,.jpg,.jpeg,.png"
+              hidden
+              onChange={e => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (!f) return;
+                const err = validateFile(f);
+                if (err) {
+                  setFileError(err);
+                  return;
+                }
+                setFileError('');
+                setAttachedFile(f);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex-shrink-0 w-11 h-11 rounded-xl flex items-center justify-center bg-white/[.06] border border-white/10 hover:bg-white/[.12] text-cyan-200 transition"
+              title="Add CSV, Excel, PDF or image file"
+              aria-label="Add file"
+            >
+              <Paperclip size={18} />
+            </button>
+
+            <input
+              value={input}
+              onChange={e => setInput(e.target.value)}
+              placeholder={
+                listening
+                  ? chatLang === 'en' ? 'Listening… speak now' : 'கேட்கிறேன்… பேசுங்கள்'
+                  : attachedFile
+                    ? `Ask a question about ${attachedFile.name}…`
+                    : chatLang === 'en'
+                      ? 'Ask anything about CA360, GST, clients, or attach a file…'
+                      : 'CA360, GST அல்லது கோப்பு பற்றி எதையும் கேளுங்கள்…'
+              }
+              className="flex-1 px-4 py-3 rounded-xl border border-white/10 bg-white/[.05] text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-300/30 focus:border-cyan-300/40"
+            />
+
+            {voiceSupported && (
+              <button
+                type="button"
+                onClick={startListening}
+                className={`flex-shrink-0 w-11 h-11 rounded-xl flex items-center justify-center border text-white transition ${
+                  listening ? 'bg-fuchsia-600/80 border-fuchsia-300/40 animate-pulse' : 'bg-white/[.06] border-white/10 hover:bg-white/[.12]'
+                }`}
+                aria-label={listening ? 'Stop voice input' : 'Start voice input'}
+              >
+                <Mic size={18} />
+              </button>
+            )}
+
+            <button
+              type="submit"
+              disabled={busy || (!input.trim() && !attachedFile)}
+              className="flex-shrink-0 w-11 h-11 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-500 text-white flex items-center justify-center shadow-lg disabled:opacity-40 disabled:cursor-not-allowed"
+              aria-label="Send message"
+            >
+              <Send size={18} />
+            </button>
+          </form>
+        </div>
+      </div>
+
+      {/* SAMAM-style Bottom Status Strip */}
+      <div className="px-4 py-2 bg-[#050b19] text-[10.5px] text-slate-400 flex items-center justify-between flex-shrink-0">
+        <span>
+          {s.geminiEnabled
+            ? s.elevenlabsEnabled ? '✨ Gemini 3.5 Flash Live • 🎙️ ElevenLabs Voice Active' : '✨ Gemini 3.5 Flash Grounded'
+            : 'CA360 Trained Project Knowledge • Connect Gemini Key in AI / Voice Setup'}
+        </span>
+        <span className="inline-flex items-center gap-1">Verify with Partner CA before statutory filing</span>
+      </div>
+
+      {/* SAMAM-style AI & Voice Setup Modal */}
       <Modal
         open={setupOpen}
         onClose={() => setSetupOpen(false)}
-        title="AI & Voice Setup (Ask CA360)"
+        title="Ask CA360 AI & Voice Setup"
         width="max-w-lg"
       >
         <div className="flex gap-2 border-b border-ink-200 dark:border-navy-600 pb-3 mb-4">
@@ -824,7 +805,7 @@ export default function Assistant() {
             onClick={() => { setSetupTab('gemini'); setSetupFeedback(null); }}
             className={`px-3 h-8 rounded-lg text-[12.5px] font-semibold flex items-center gap-1.5 ${setupTab === 'gemini' ? 'bg-navy-900 text-white' : 'bg-ink-100 dark:bg-navy-700 text-ink-700 dark:text-ink-200'}`}
           >
-            <Key size={13} /> Google AI Studio {s.geminiEnabled && '✓'}
+            <Sparkles size={13} /> Google Gemini {s.geminiEnabled && '✓'}
           </button>
           <button
             onClick={() => { setSetupTab('elevenlabs'); setSetupFeedback(null); }}
@@ -835,16 +816,16 @@ export default function Assistant() {
         </div>
 
         {setupTab === 'gemini' ? (
-          <div className="space-y-3 text-[13px]">
+          <div className="space-y-3 text-[13px] text-ink-900 dark:text-white">
             <p className="text-ink-600 dark:text-ink-300">
-              Status: <strong>{s.geminiEnabled ? 'Google Gemini Configured' : 'Using CA360 Trained Project RAG (add AIza... key for Gemini 2.5 Flash)'}</strong>
+              Status: <strong>{s.geminiEnabled ? 'Google Gemini 3.5 Flash Active' : 'Using CA360 Trained Project RAG'}</strong>
             </p>
             <div>
-              <label className="label">Google AI Studio API Key (starts with AIza...)</label>
+              <label className="label">Google AI Studio API Key</label>
               <input
                 type="password"
                 className="input"
-                placeholder="AIzaSy..."
+                placeholder="Paste Google AI Studio key..."
                 value={geminiInput}
                 onChange={e => setGeminiInput(e.target.value)}
               />
@@ -859,7 +840,7 @@ export default function Assistant() {
             </div>
           </div>
         ) : (
-          <div className="space-y-3 text-[13px]">
+          <div className="space-y-3 text-[13px] text-ink-900 dark:text-white">
             <p className="text-ink-600 dark:text-ink-300">
               Status: <strong>{s.elevenlabsEnabled ? 'ElevenLabs Voice Connected' : 'Not configured yet'}</strong>
             </p>
@@ -870,11 +851,11 @@ export default function Assistant() {
               </select>
             </div>
             <div>
-              <label className="label">Update ElevenLabs Key (optional, stored only on local backend)</label>
+              <label className="label">ElevenLabs API Key (optional update)</label>
               <input
                 type="password"
                 className="input"
-                placeholder={s.elevenlabsEnabled ? 'Configured on backend (leave blank to keep)' : 'sk_...'}
+                placeholder={s.elevenlabsEnabled ? 'Active on backend (leave blank to keep)' : 'sk_...'}
                 value={elevenInput}
                 onChange={e => setElevenInput(e.target.value)}
               />

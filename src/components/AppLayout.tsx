@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bot, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { MobileNav, MoreSheet, Sidebar } from '@/components/Sidebar';
 import { Topbar } from '@/components/Topbar';
 import { useStore } from '@/store/useStore';
@@ -10,6 +10,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
   const theme = useStore(s => s.theme);
   const syncWorkspace = useStore(s => s.syncWorkspace);
 
@@ -59,14 +60,31 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      <button
-        onClick={() => navigate('/app/assistant')}
-        className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 no-print flex items-center gap-2 rounded-full bg-navy-900 text-white pl-4 pr-5 h-12 shadow-lift hover:bg-navy-800 transition-colors"
-        aria-label="Ask CA360"
-      >
-        <Bot size={19} className="text-primary-300" />
-        <span className="text-[13px] font-semibold">Ask CA360</span>
-      </button>
+      {location.pathname !== '/app/assistant' && (
+        <button
+          onClick={() => navigate('/app/assistant')}
+          className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 no-print group flex flex-col items-center gap-1 text-white"
+          aria-label="Ask CA360"
+        >
+          <div className="ca360-launcher">
+            <div className="ca360-avatar ca360-avatar-large" style={{ width: 62, height: 62 }}>
+              <div className="ca360-avatar-ring" />
+              <div className="ca360-hair" />
+              <div className="ca360-face">
+                <span className="ca360-brow left" />
+                <span className="ca360-brow right" />
+                <span className="ca360-eye left" />
+                <span className="ca360-eye right" />
+                <span className="ca360-mouth" />
+              </div>
+              <div className="ca360-shoulders"><span>CA</span></div>
+            </div>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-slate-950/90 border border-cyan-300/25 text-[11.5px] font-bold shadow-lg">
+            Ask CA360 AI
+          </span>
+        </button>
+      )}
 
       <MobileNav />
       <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} />

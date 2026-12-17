@@ -98,6 +98,7 @@ def build_workspace_context(
     client_id: str,
     period: str,
     evidence: List[Dict[str, Any]],
+    attached_document_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Assemble strictly client-scoped database facts for grounded AI responses."""
     client = db.get_client(client_id)
@@ -113,8 +114,33 @@ def build_workspace_context(
         recs = db.list_reconciliation_runs(client_id=client_id)
     latest_rec = recs[0] if recs else None
 
+    attached_doc_info: Optional[Dict[str, Any]] = None
+    if attached_document_id:
+        adoc = db.get_document(attached_document_id)
+        if adoc and adoc["client_id"] == client_id:
+            invs = db.list_invoices_for_document(attached_document_id)
+            attached_doc_info = {
+                "id": adoc["id"],
+                "filename": adoc["filename"],
+                "category": adoc.get("document_category"),
+                "status": adoc["status"],
+                "row_count": len(invs),
+                "sample_invoices": [
+                    {
+                        "invoice_id": r["original_invoice_id"],
+                        "supplier_id": r["supplier_id"],
+                        "date": r["invoice_date"],
+                        "taxable_value": r["taxable_value_str"],
+                    }
+                    for r in invs[:25]
+                ],
+                "extracted_text_preview": (adoc.get("extracted_text") or "")[:1500],
+                "flags": adoc.get("flags", []),
+            }
+
     return {
         "project": CA360_PROJECT_KNOWLEDGE,
+        "attached_document": attached_doc_info,
         "client": {
             "id": client_id,
             "name": client["name"] if client else client_id,
@@ -218,7 +244,31 @@ def compose_grounded_reply(
     open_tasks = [t for t in ctx["tasks"] if (t["status"] or "").upper() != "COMPLETED"]
     citations: List[Dict[str, Any]] = []
 
-    # 1. Specific live client invoice lookup (e.g. INV-002 / 500 discrepancy)
+    # 1. If an uploaded chat document is attached, summarize it accurately
+    attached = ctx.get("attached_document")
+    if attached:
+        invs = attached.get("sample_invoices") or []
+        inv_preview = "\n".join(
+            f"- **{r['invoice_id'] or 'Row'}** ({r['supplier_id'] or 'Supplier'}): Date `{r['date'] or '—'}`, Taxable INR {r['taxable_value']}"
+            for r in invs[:6]
+        )
+        txt_snippet = (attached.get("extracted_text_preview") or "").strip()
+        if invs:
+            return (
+                f"**Uploaded File Analysis — {attached['filename']} (`{attached['status']}`)**\n\n"
+                f"- **Parsed Rows**: {attached['row_count']} invoice record(s)\n\n"
+                f"{inv_preview}\n\n"
+                "_Ask me to reconcile or verify specific rows from this document._",
+                citations,
+            )
+        if txt_snippet:
+            return (
+                f"**Uploaded File Analysis — {attached['filename']} (`{attached['status']}`)**\n\n"
+                f"{txt_snippet[:500]}",
+                citations,
+            )
+
+    # 2. Specific live client invoice lookup (e.g. INV-002 / 500 discrepancy)
     inv_match = re.search(r"(inv[-_]?\d+)", ql)
     if (inv_match or "500" in ql) and evidence:
         token = inv_match.group(1).upper() if inv_match else ""

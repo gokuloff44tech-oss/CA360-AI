@@ -8,6 +8,7 @@ import re
 
 _SECRET_PATTERNS = (
     (re.compile(r"AIza[0-9A-Za-z\-_]{10,}"), "[REDACTED_API_KEY]"),
+    (re.compile(r"\bAQ\.[0-9A-Za-z\-_]{16,}"), "[REDACTED_API_KEY]"),
     (re.compile(r"\bsk_[0-9A-Za-z\-_]{16,}"), "[REDACTED_API_KEY]"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9\-_.=]+"), r"\1[REDACTED_TOKEN]"),
     (re.compile(r"(?i)(api[_-]?key\s*[=:]\s*)[^\s,;]+"), r"\1[REDACTED_KEY]"),

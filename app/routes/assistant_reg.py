@@ -54,6 +54,7 @@ class AssistantChatRequest(BaseModel):
     period: Optional[str] = None
     question: str = Field(min_length=1, max_length=2000)
     history: List[Dict[str, str]] = []
+    attached_document_id: Optional[str] = None
 
     @field_validator("question", "client_id")
     @classmethod
@@ -189,7 +190,12 @@ def assistant_chat(body: AssistantChatRequest):
     target_period = body.period or client["financial_period"]
     evidence = _collect_client_evidence(body.client_id, target_period)
     allowed_ids = [e["finding_id"] for e in evidence]
-    ctx = build_workspace_context(body.client_id, target_period, evidence)
+    ctx = build_workspace_context(
+        body.client_id,
+        target_period,
+        evidence,
+        attached_document_id=body.attached_document_id,
+    )
 
     gateway_payload = {
         "client_id": body.client_id,

@@ -624,6 +624,7 @@ def test_22_csv_and_json_report_export():
 def test_23_ai_service_unavailable(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("AI_SERVICE_URL", "http://127.0.0.1:59999")
     monkeypatch.setenv("AI_TIMEOUT_SECONDS", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
     with TestClient(app) as client:
         ids = client.post("/api/demo/load-quick").json()
         client.post("/api/reconcile/gst", json=ids)
@@ -743,11 +744,14 @@ def test_elevenlabs_tts_and_key_redaction(isolated_workspace: Path, monkeypatch:
     from app.backend.logging_config import redact_sensitive_text
 
     sample_el_key = "sk_" + ("a" * 48)
+    sample_aq_key = "AQ." + ("Ab8RN6abcdef12345678")
     monkeypatch.setenv("ELEVENLABS_API_KEY", sample_el_key)
     monkeypatch.setenv("GEMINI_API_KEY", "")
     assert "[REDACTED" in redact_sensitive_text(f"header xi-api-key={sample_el_key}")
     assert sample_el_key not in redact_sensitive_text(f"failed key={sample_el_key}")
     assert "[REDACTED_API_KEY]" in redact_sensitive_text(f"Authorization {sample_el_key}")
+    assert "[REDACTED_API_KEY]" in redact_sensitive_text(f"key={sample_aq_key}")
+    assert sample_aq_key not in redact_sensitive_text(f"key={sample_aq_key}")
 
     with TestClient(app) as client:
         status = client.get("/api/system/status").json()
@@ -790,3 +794,26 @@ def test_elevenlabs_tts_and_key_redaction(isolated_workspace: Path, monkeypatch:
         cfg = client.post("/api/assistant/configure", json={"elevenlabs_voice_id": "21m00Tcm4TlvDq8ikWAM"})
         assert cfg.status_code == 200
         assert cfg.json()["elevenlabs_voice_id"] == "21m00Tcm4TlvDq8ikWAM"
+
+        attach_csv = (
+            "supplier_id,invoice_id,invoice_date,taxable_value\n"
+            "SUP-Z,INV-901,2026-11-05,12345.00\n"
+        ).encode("utf-8")
+        up = client.post(
+            "/api/documents/upload",
+            data={"client_id": "c1", "period": "2026-11", "financial_year": "2026-27", "document_category": "PURCHASE_REGISTER"},
+            files={"file": ("attached_sample.csv", attach_csv, "text/csv")},
+        )
+        assert up.status_code == 200
+        attached_id = up.json()["document"]["id"]
+        attach_chat = client.post(
+            "/api/assistant/chat",
+            json={
+                "client_id": "c1",
+                "period": "2026-11",
+                "question": "Summarize the attached file",
+                "attached_document_id": attached_id,
+            },
+        )
+        assert attach_chat.status_code == 200
+        assert "attached_sample.csv" in attach_chat.json()["answer"]

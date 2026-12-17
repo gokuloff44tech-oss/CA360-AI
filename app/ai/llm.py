@@ -77,7 +77,7 @@ def _call_external_ai_service(prompt: str) -> str:
     return ""
 
 
-GEMINI_MODELS = ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest")
+GEMINI_MODELS = ("gemini-3.5-flash", "gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite")
 
 
 def generate_gemini_response(prompt: str) -> Optional[str]:
@@ -98,7 +98,8 @@ def generate_gemini_response(prompt: str) -> Optional[str]:
             except ConnectionError:
                 raise
             except Exception as inner_exc:
-                if "NOT_FOUND" in str(inner_exc).upper() or "404" in str(inner_exc):
+                err_up = str(inner_exc).upper()
+                if "NOT_FOUND" in err_up or "404" in err_up or "NO LONGER AVAILABLE" in err_up:
                     continue
                 raise
     except Exception as exc:
@@ -110,11 +111,11 @@ def test_gemini_key(api_key: str) -> Tuple[bool, str]:
     """Validate a Google AI Studio key cleanly without logging secrets."""
     cleaned = (api_key or "").strip()
     if not cleaned:
-        return False, "Please enter a Google AI Studio API key (starts with AIza...)."
+        return False, "Please enter a Google AI Studio API key."
     for model in GEMINI_MODELS:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            with httpx.Client(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
+            with httpx.Client(timeout=httpx.Timeout(10.0, connect=3.0)) as client:
                 resp = client.post(
                     url,
                     params={"key": cleaned},
@@ -125,8 +126,10 @@ def test_gemini_key(api_key: str) -> Tuple[bool, str]:
                 )
             if resp.status_code == 200:
                 return True, f"Connected to Google {model} successfully."
+            if resp.status_code == 404:
+                continue
             if resp.status_code in (400, 401, 403):
-                return False, f"Google AI Studio rejected the key (HTTP {resp.status_code}). Check that you entered a Gemini key (AIza...)."
+                return False, f"Google rejected the key (HTTP {resp.status_code}). Check your Google AI Studio API key."
         except Exception as exc:
             return False, f"Unable to reach Google AI Studio ({type(exc).__name__})."
     return False, "Could not connect to any supported Gemini model with that key."
@@ -194,6 +197,6 @@ def generate_grounded_summary(prompt: str, fallback_text: str) -> Dict[str, str]
 
     gemini_text = generate_gemini_response(prompt)
     if gemini_text:
-        return {"text": gemini_text, "model": "gemini-2.5-flash"}
+        return {"text": gemini_text, "model": "gemini-3.5-flash"}
 
     return {"text": fallback_text, "model": "deterministic-grounded-fallback"}
