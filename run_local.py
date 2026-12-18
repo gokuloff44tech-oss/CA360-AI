@@ -47,19 +47,16 @@ def run():
     from app.backend.main import app
     site = FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
     if "--adaption" in sys.argv:
-        from getpass import getpass
         import importlib.util
         if not importlib.util.find_spec("adaption"):
-            raise SystemExit("Install the optional adaption SDK in .venv first.")
-        model = input("Enabled Adaption model ID: ").strip()
-        key = getpass("Adaption API key (hidden, this session only): ").strip()
-        if not (key and model):
-            raise SystemExit("Missing model or key. Restart without --adaption for offline mode.")
-        os.environ.update(ADAPTION_MODEL=model, ADAPTION_API_KEY=key, ALLOW_SYNTHETIC_CLOUD="yes")
+            subprocess.run([sys.executable,"-m","pip","install","adaption==0.21.0"],check=True)
         sys.path.insert(0,str(ROOT/"ai-service"))
         import reviewer
         from app.ai import llm
-        llm.demo_reviewer = reviewer
+        if reviewer.connect_demo():
+            llm.demo_reviewer = reviewer
+        else:
+            print("Offline rules active. No live Adaption connection.")
     site.mount('/assets', StaticFiles(directory='site/assets'))
     @site.get('/')
     @site.get('/app')
