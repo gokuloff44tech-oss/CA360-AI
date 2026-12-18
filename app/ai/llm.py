@@ -56,14 +56,17 @@ demo_reviewer = None  # Explicitly enabled by the local launcher only.
 
 def call_ai_gateway(endpoint: str, payload: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
     """Call an endpoint on the external AI service with fast connect timeout and safe validation."""
-    if (demo_reviewer is not None and endpoint == "/chat"
-            and str(payload.get("question", "")).strip().lower() == "which invoices require my attention?"):
+    if demo_reviewer is not None and endpoint in {"/chat", "/followup", "/summarize"}:
         try:
             case = demo_reviewer.Case.model_validate(payload)
-            result = demo_reviewer.render(case, "chat", demo_reviewer.ask)
-            if set(result["evidence_ids"]) != {row.finding_id for row in case.evidence}:
-                raise ValueError("Incomplete review")
-            logger.info("Adaption returned a validated review.")
+            if endpoint == "/chat" and not demo_reviewer.invoice_question(case.question):
+                return None, "local_only"
+            result = demo_reviewer.render(case, endpoint[1:], demo_reviewer.ask)
+            refs = set(result["evidence_ids"])
+            allowed = {row.finding_id for row in case.evidence}
+            if not refs.issubset(allowed) or (endpoint != "/chat" and refs != allowed):
+                raise ValueError("Invalid review")
+            logger.info("Adaption validated %s via %s (%d references)", endpoint, demo_reviewer.MODEL, len(refs))
             return result, "live_ai"
         except Exception as exc:
             logger.warning("Adaption unavailable, using local rules (%s)", type(exc).__name__)
