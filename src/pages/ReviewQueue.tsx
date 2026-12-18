@@ -29,10 +29,10 @@ export default function ReviewQueue() {
     if (s.backendOnline) {
       try {
         if (r.id.startsWith('ap-')) {
-          const decision = status === 'Approved' ? 'approved' : status === 'More Evidence Requested' ? 'request_evidence' : 'rejected';
+          const decision = status === 'Approved' ? 'approved' : status === 'More Evidence Requested' ? 'request_evidence' : status === 'Returned' ? 'return_for_correction' : 'rejected';
           await apiCall(`/api/approvals/${encodeURIComponent(r.id)}`, {
             method: 'POST',
-            body: JSON.stringify({ decision, edited_content: note || undefined, reviewer: 'Partner CA' }),
+            body: JSON.stringify({ decision, reviewer_comment: note, reviewer: 'Partner CA' }),
           });
         } else {
           const action =

@@ -49,7 +49,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       <section role="alert" className="card max-w-md p-6 space-y-4">
         <h1 className="text-xl font-semibold">{checked ? 'Backend connection or save failed' : 'Connecting to CA360…'}</h1>
         {checked && <>
-          <p>Check the API on port 8000. Recent changes may be unsaved. No local demo has been substituted.</p>
+          <p>Team API unavailable. Recent changes may be unsaved. You can try a separate browser-only sample without live AI.</p>
+          <a className="btn-secondary mr-2" href="/app/gst?sample=1">Open browser sample</a>
           <button className="btn-primary" onClick={() => void syncWorkspace()}>Retry connection</button>
         </>}
       </section>
@@ -71,6 +72,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       )}
 
       <div className="flex-1 flex flex-col min-w-0">
+        {isDemoMode() ? <div className="bg-amber-100 text-amber-950 text-center text-sm p-2">Browser sample · No shared data or live AI · <a className="underline" href="/app?sample=0">Exit sample</a></div>
+          : import.meta.env.PROD && <div className="bg-amber-100 text-amber-950 text-center text-sm p-2">Temporary team demo · Synthetic data only · Records can reset</div>}
         <Topbar onOpenSidebar={() => setSidebarOpen(true)} />
         <main ref={main} className="flex-1 overflow-y-auto pb-20 lg:pb-4">
           <AnimatePresence mode="wait">

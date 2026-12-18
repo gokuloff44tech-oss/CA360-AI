@@ -114,6 +114,7 @@ class ReviewDecisionRequest(BaseModel):
 
 
 class ApprovalDecision(BaseModel):
+    reviewer_comment: str = Field(default="", max_length=2000)
     decision: str
     edited_content: Optional[str] = None
     reviewer: str = "Partner CA"
@@ -363,13 +364,14 @@ def get_approvals(client_id: Optional[str] = None):
 @router.post("/api/approvals/{approval_id}")
 def decide_approval(approval_id: str, body: ApprovalDecision):
     db.ensure_initialized()
-    if body.decision not in ("approved", "rejected", "request_evidence"):
-        raise HTTPException(status_code=400, detail="decision must be 'approved', 'rejected', or 'request_evidence'")
+    if body.decision not in ("approved", "rejected", "request_evidence", "return_for_correction"):
+        raise HTTPException(status_code=400, detail="decision must be 'approved', 'rejected', 'request_evidence' or 'return_for_correction'")
     with db.transaction() as conn:
         updated = db.update_approval_decision(
             approval_id=approval_id,
             decision=body.decision,
             edited_content=body.edited_content,
+            reviewer_comment=body.reviewer_comment.strip(),
             reviewer=body.reviewer,
             conn=conn,
         )

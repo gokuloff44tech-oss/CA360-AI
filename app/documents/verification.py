@@ -18,11 +18,12 @@ def run_verification_for_client(client_id: str, period: str) -> List[Dict[str, A
     docs = db.list_documents(client_id=client_id, period=period)
     findings: List[Dict[str, Any]] = []
 
-    seen_exact: Dict[tuple[str, str], Dict[str, Any]] = {}
-    seen_potential: Dict[tuple[str, str, int], str] = {}
+    seen_exact: Dict[tuple[str, str, str], Dict[str, Any]] = {}
+    seen_potential: Dict[tuple[str, str, str, int], str] = {}
 
     for doc in docs:
         doc_id = doc["id"]
+        duplicate_scope = doc.get("document_category") or doc.get("doc_type") or doc_id
         if doc.get("parse_error"):
             findings.append(
                 {
@@ -149,7 +150,7 @@ def run_verification_for_client(client_id: str, period: str) -> List[Dict[str, A
                 )
 
             if orig_inv and sup_id:
-                dup_key = (sup_id, inv["normalized_invoice_id"])
+                dup_key = (duplicate_scope, sup_id, inv["normalized_invoice_id"])
                 if dup_key in seen_exact:
                     prev = seen_exact[dup_key]
                     conflict = prev["taxable_value_paise"] != paise or prev["invoice_date"] != inv["invoice_date"]
@@ -175,7 +176,7 @@ def run_verification_for_client(client_id: str, period: str) -> List[Dict[str, A
                     seen_exact[dup_key] = inv
 
                 if inv["invoice_date"]:
-                    pot_key = (sup_id, inv["invoice_date"], paise)
+                    pot_key = (duplicate_scope, sup_id, inv["invoice_date"], paise)
                     if pot_key in seen_potential and seen_potential[pot_key] != inv["normalized_invoice_id"]:
                         findings.append(
                             {

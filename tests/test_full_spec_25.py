@@ -352,8 +352,13 @@ def test_12_cross_client_record_isolation():
             json={"client_id": "c1", "period": "2026-11", "purchase_document_id": d1, "gstr2b_document_id": d2},
         )
         assert cross.status_code == 403
-        assert len(client.get("/api/documents", params={"client_id": "c1", "period": "2026-11"}).json()["documents"]) == 1
-        assert len(client.get("/api/documents", params={"client_id": "c2", "period": "2026-11"}).json()["documents"]) == 1
+        # Legacy November seed records now correctly appear in ISO November queries.
+        docs1 = client.get("/api/documents", params={"client_id": "c1", "period": "2026-11"}).json()["documents"]
+        docs2 = client.get("/api/documents", params={"client_id": "c2", "period": "2026-11"}).json()["documents"]
+        assert {d["id"] for d in docs1} == {d1, "doc-c1-pr", "doc-c1-2b"}
+        assert {d["id"] for d in docs2} == {d2}
+        assert all(d["client_id"] == "c1" for d in docs1)
+        assert all(d["client_id"] == "c2" for d in docs2)
 
 
 def test_13_cross_period_record_isolation():
