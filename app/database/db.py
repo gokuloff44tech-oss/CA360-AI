@@ -109,6 +109,19 @@ def _norm_period(period: Optional[str]) -> str:
     return re.sub(r"\s+", " ", (period or "").strip().lower())
 
 
+def _document_period_aliases(period: str) -> tuple[str, ...]:
+    """Accept legacy month labels and ISO month without crossing months or years."""
+    normalized = _norm_period(period)
+    for pattern in ("%Y-%m", "%b %Y", "%B %Y"):
+        try:
+            month = datetime.strptime(normalized, pattern)
+        except ValueError:
+            continue
+        return tuple(sorted({_norm_period(month.strftime(fmt))
+                             for fmt in ("%Y-%m", "%b %Y", "%B %Y")}))
+    return (normalized,)
+
+
 def _ensure_column(cur: sqlite3.Cursor, table: str, column: str, col_def: str) -> None:
     cols = {row["name"] for row in cur.execute(f"PRAGMA table_info({table})").fetchall()}
     if column not in cols:
@@ -903,8 +916,9 @@ def list_documents(
             clauses.append("client_id = ?")
             params.append(client_id)
         if period:
-            clauses.append("LOWER(TRIM(period)) = ?")
-            params.append(_norm_period(period))
+            aliases = _document_period_aliases(period)
+            clauses.append(f"LOWER(TRIM(period)) IN ({','.join('?' for _ in aliases)})")
+            params.extend(aliases)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = c.execute(f"SELECT * FROM documents {where} ORDER BY uploaded_at DESC, rowid DESC", params).fetchall()
         return [_row_to_document(r) for r in rows]
