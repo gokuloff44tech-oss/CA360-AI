@@ -6,7 +6,10 @@ export const API_BASE =
     ? `https://${rawApiBase}`
     : rawApiBase;
 
-export const DEMO_MODE = (import.meta.env.VITE_DEMO_MODE as string | undefined) === 'true';
+const mode = new URLSearchParams(window.location.search).get('sample');
+if (mode === '1') sessionStorage.setItem('ca360-sample', '1');
+if (mode === '0') sessionStorage.removeItem('ca360-sample');
+export const DEMO_MODE = sessionStorage.getItem('ca360-sample') === '1' || (import.meta.env.VITE_DEMO_MODE as string | undefined) === 'true';
 
 export const isDemoMode = () => DEMO_MODE;
 

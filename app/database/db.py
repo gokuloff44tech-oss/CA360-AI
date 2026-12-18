@@ -109,6 +109,19 @@ def _norm_period(period: Optional[str]) -> str:
     return re.sub(r"\s+", " ", (period or "").strip().lower())
 
 
+def _document_period_aliases(period: str) -> tuple[str, ...]:
+    """Accept legacy month labels and ISO month without crossing months or years."""
+    normalized = _norm_period(period)
+    for pattern in ("%Y-%m", "%b %Y", "%B %Y"):
+        try:
+            month = datetime.strptime(normalized, pattern)
+        except ValueError:
+            continue
+        return tuple(sorted({_norm_period(month.strftime(fmt))
+                             for fmt in ("%Y-%m", "%b %Y", "%B %Y")}))
+    return (normalized,)
+
+
 def _ensure_column(cur: sqlite3.Cursor, table: str, column: str, col_def: str) -> None:
     cols = {row["name"] for row in cur.execute(f"PRAGMA table_info({table})").fetchall()}
     if column not in cols:
@@ -143,6 +156,7 @@ def init_db(force_seed: bool = False) -> None:
         _ensure_column(cur, "reconciliation_runs", "gstr2b_document_id", "TEXT")
         _ensure_column(cur, "reconciliation_runs", "summary_json", "TEXT NOT NULL DEFAULT '{}'")
         _ensure_column(cur, "approval_queue", "dedup_key", "TEXT")
+        _ensure_column(cur, "approval_queue", "reviewer_comment", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(cur, "tasks", "description", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(cur, "tasks", "related_finding_id", "TEXT")
         _ensure_column(cur, "tasks", "related_document_id", "TEXT")
@@ -903,8 +917,9 @@ def list_documents(
             clauses.append("client_id = ?")
             params.append(client_id)
         if period:
-            clauses.append("LOWER(TRIM(period)) = ?")
-            params.append(_norm_period(period))
+            aliases = _document_period_aliases(period)
+            clauses.append(f"LOWER(TRIM(period)) IN ({','.join('?' for _ in aliases)})")
+            params.extend(aliases)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = c.execute(f"SELECT * FROM documents {where} ORDER BY uploaded_at DESC, rowid DESC", params).fetchall()
         return [_row_to_document(r) for r in rows]
@@ -1383,6 +1398,7 @@ def update_approval_decision(
     edited_content: Optional[str] = None,
     reviewer: str = "Partner CA",
     conn: Optional[sqlite3.Connection] = None,
+    reviewer_comment: str = "",
 ) -> Optional[Dict[str, Any]]:
     with _use_conn(conn) as c:
         row = c.execute("SELECT * FROM approval_queue WHERE id = ?", (approval_id,)).fetchone()
@@ -1390,15 +1406,17 @@ def update_approval_decision(
             return None
         new_content = edited_content if edited_content is not None else row["draft_content"]
         if decision == "approved":
-            new_status = "Approved & Sent"
+            new_status = "Approved"
+        elif decision == "return_for_correction":
+            new_status = "Returned"
         elif decision == "request_evidence":
             new_status = "Evidence Requested"
         else:
             new_status = "Rejected"
         ts = now_str()
         c.execute(
-            "UPDATE approval_queue SET draft_content = ?, status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?",
-            (new_content, new_status, reviewer, ts, approval_id),
+            "UPDATE approval_queue SET draft_content = ?, status = ?, reviewed_by = ?, reviewed_at = ?, reviewer_comment = ? WHERE id = ?",
+            (new_content, new_status, reviewer, ts, reviewer_comment, approval_id),
         )
         updated = c.execute("SELECT * FROM approval_queue WHERE id = ?", (approval_id,)).fetchone()
         return dict(updated)

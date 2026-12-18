@@ -183,7 +183,7 @@ export function mapReviewFromBackend(raw: Record<string, unknown>): ReviewItem {
     recommendation: String(raw.draft_content ?? ''),
     proposedAction: String(raw.proposed_action ?? raw.action_type ?? ''),
     status: mapReviewStatusFromBackend(String(raw.status ?? '')),
-    reviewerComment: String(raw.reviewer_comments ?? (raw.reviewed_by ? `Reviewed by ${raw.reviewed_by}` : '')),
+    reviewerComment: String(raw.reviewer_comment ?? raw.reviewer_comments ?? (raw.reviewed_by ? `Reviewed by ${raw.reviewed_by}` : '')),
     updatedAt: dbTime(raw.updated_at ?? raw.reviewed_at ?? raw.created_at ?? new Date().toISOString()),
     findingKey: raw.finding_id ? String(raw.finding_id) : undefined,
   };
@@ -336,14 +336,16 @@ export function mapRegulationFromBackend(raw: Record<string, unknown>): Regulato
 
 export async function checkBackendHealth(): Promise<boolean> {
   if (isDemoMode()) return false;
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 20000);
   try {
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 2500);
     const res = await fetch(`${API_BASE}/api/health`, { signal: ctrl.signal });
-    window.clearTimeout(timer);
-    return res.ok;
+    return res.ok && res.headers.get('content-type')?.includes('application/json') === true
+      && (await res.json()).status === 'ok';
   } catch {
     return false;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 

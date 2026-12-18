@@ -1,8 +1,10 @@
 {
+  "functions": {
+    "api/index.py": {"includeFiles": "{app,ai-service,sample_data}/**/*", "maxDuration": 60}
+  },
   "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/index.html"
-    }
+    {"source": "/api/(.*)", "destination": "/api/index"},
+    {"source": "/app", "destination": "/index.html"},
+    {"source": "/app/(.*)", "destination": "/index.html"}
   ]
 }

@@ -99,7 +99,7 @@ def test_orchestrator_approval_and_bench():
     ap_id = odata["created_approval"]["id"]
     dec = client.post(f"/api/approvals/{ap_id}", json={"decision": "approved", "reviewer": "CA Demo"})
     assert dec.status_code == 200
-    assert dec.json()["approval"]["status"] == "Approved & Sent"
+    assert dec.json()["approval"]["status"] == "Approved"
 
     bench = client.get("/api/bench")
     assert bench.status_code == 200

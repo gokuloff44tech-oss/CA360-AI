@@ -103,15 +103,11 @@ def build_workspace_context(
     """Assemble strictly client-scoped database facts for grounded AI responses."""
     client = db.get_client(client_id)
     docs = db.list_documents(client_id=client_id, period=period)
-    if not docs:
-        docs = db.list_documents(client_id=client_id)
     missing = db.get_missing_documents_summary(client_id, period=period)
     tasks = db.list_tasks(client_id=client_id)
     reviews = db.list_reviews(client_id=client_id)
     approvals = db.list_approvals(client_id=client_id)
     recs = db.list_reconciliation_runs(client_id=client_id, period=period)
-    if not recs:
-        recs = db.list_reconciliation_runs(client_id=client_id)
     latest_rec = recs[0] if recs else None
 
     attached_doc_info: Optional[Dict[str, Any]] = None
@@ -146,7 +142,8 @@ def build_workspace_context(
             "name": client["name"] if client else client_id,
             "business_type": client.get("business_type", "") if client else "",
             "engagement_type": client.get("engagement_type", "") if client else "",
-            "readiness_score": client.get("readiness_score", 0) if client else 0,
+            "readiness_score": missing.get("readiness_pct"),
+            "checklist_completion": (f"{missing['readiness_pct']}%" if "readiness_pct" in missing else "Not configured"),
             "period": period,
             "next_deadline": client.get("next_deadline", "") if client else "",
         },
@@ -204,7 +201,7 @@ def format_markdown_summary(ctx: Dict[str, Any], evidence: List[Dict[str, Any]])
 
     parts: List[str] = [
         f"**Workspace Summary — {c['name']} ({c['period']})**\n"
-        f"- **Readiness**: {c['readiness_score']}% • **Uploaded files**: {ctx['documents']['uploaded_count']} • "
+        f"- **Monthly checklist completion**: {c['checklist_completion']} • **Uploaded files**: {ctx['documents']['uploaded_count']} • "
         f"**Open tasks**: {len(open_tasks)} • **Pending CA reviews**: {ctx['pending_reviews']}"
     ]
 
@@ -224,7 +221,7 @@ def format_markdown_summary(ctx: Dict[str, Any], evidence: List[Dict[str, Any]])
             )
 
     if missing:
-        parts.append(f"**Missing Checklist Documents ({len(missing)})**: {', '.join(missing)}")
+        parts.append(f"**Missing Monthly Checklist Documents ({len(missing)})**: {', '.join(missing)}")
 
     parts.append("_Note: AI-assisted workspace summary generated strictly from recorded evidence. Subject to Partner CA review._")
     return "\n\n".join(parts)
@@ -318,7 +315,7 @@ def compose_grounded_reply(
             f"- **Provision**: {top['provision']}\n"
             f"- **Effective Window**: {top['effective_from']} to {top['effective_to'] or 'Present'}\n"
             f"- **Caveat**: {top['caveat'] or 'Verify applicability to client turnover and period.'}\n"
-            f"- **Client Context**: {c['name']} ({c['period']}) • Readiness {c['readiness_score']}%"
+            f"- **Client Context**: {c['name']} ({c['period']}) • Monthly checklist completion {c['checklist_completion']}"
         )
         return answer, citations
 
@@ -347,7 +344,7 @@ def compose_grounded_reply(
         miss_text = "\n".join(f"- {m}" for m in missing) if missing else "- All required checklist documents received."
         answer = (
             f"**Document Readiness — {c['name']} ({c['period']})**\n\n"
-            f"- **Readiness Score**: {c['readiness_score']}%\n"
+            f"- **Monthly checklist completion**: {c['checklist_completion']}\n"
             f"- **Uploaded Files ({ctx['documents']['uploaded_count']})**: {uploaded}\n\n"
             f"**Missing Documents ({len(missing)})**\n{miss_text}"
         )
@@ -375,7 +372,7 @@ def compose_grounded_reply(
     if trained:
         text = trained["expected_answer_ta"] if is_ta else trained["expected_answer_en"]
         if trained["category"] != "greeting":
-            text += f"\n\n_Active Client Context: **{c['name']} ({c['period']})** — Readiness {c['readiness_score']}%, {len(evidence)} open finding(s)._"
+            text += f"\n\n_Active Client Context: **{c['name']} ({c['period']})** — Monthly checklist completion {c['checklist_completion']}, {len(evidence)} open finding(s)._"
         return text, citations
 
     # 8. General summary + helpful suggestions for unrecognized queries

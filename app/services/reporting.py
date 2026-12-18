@@ -61,7 +61,20 @@ def build_report_payload(client_id: str, report_type: str, period: Optional[str]
     missing_summary = db.get_missing_documents_summary(client_id, period=target_period)
     tasks = db.list_tasks(client_id=client_id)
     reviews = [r for r in db.list_reviews(client_id=client_id) if r.get("period") in periods]
-    approvals = db.list_approvals(client_id=client_id)
+    # Reconciliation actions live in approval_queue, separate from reviews.
+    # Only include actions whose evidence points to this client and period.
+    approvals = []
+    for item in db.list_approvals(client_id=client_id):
+        run_id, sep, month = (item.get("evidence_ref") or "").partition(" • ")
+        if not sep or month not in periods or not run_id:
+            continue
+        approvals.append(item)
+        reviews.append({
+            **item, "category": item["action_type"],
+            "proposed_action": item["action_type"] + " | " + item["evidence_ref"],
+            "updated_at": item.get("reviewed_at") or item["created_at"],
+        })
+    reviews.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
 
     generated_at = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d %H:%M:%S IST")
     source_docs = [{"document_id": d["id"], "filename": d["filename"], "status": d["status"]} for d in docs]
