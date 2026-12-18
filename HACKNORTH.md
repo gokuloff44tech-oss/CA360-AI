@@ -14,13 +14,16 @@ Extract to a fresh folder. Stop the old CA360 terminal with Ctrl+C if it occupie
 - 4:00–4:40  Show Reports and Activity Log. Close with “We connect a discrepancy to its evidence, reviewer and working paper in one workspace.”
 - 4:40–5:00  Buffer for loading and questions.
 
-## Optional Adaption Labs
-Default launch runs local rules. Only try this after rehearsing offline. After the first run, stop with Ctrl+C. From PowerShell in this folder run
+## Adaption Labs demo
+In the extracted folder, open PowerShell and run
 
-    .\.venv\Scripts\python.exe -m pip install adaption==0.21.0
-    py -3.12 run_local.py --adaption
+    py -3.12 .\run_local.py --adaption
 
-Enter an enabled model ID and API key at the local prompts. Do not share the key. Calls may use credits. Only the exact question above (without quotation marks) triggers this path with eligible findings. The provider receives the question, status codes and permitted actions. Python checks the returned choices and renders amounts and finding IDs. Look for AI Gateway plus a validated Adaption review in the terminal. Rule-based fallback means no verified live answer. No training or fine-tuning is claimed. Restart normally to disable.
+First launch installs the SDK. Use a fresh key only at the hidden prompt. The app lists account models and tests up to two using fictional findings. Look for "Adaption live check passed". If setup fails, use py -3.12 .\run_local.py for local rules.
+
+Run the November reconciliation before asking questions. Try "Which invoices require my attention?", "Explain INV-002", and "Draft a client follow-up". The invoice review, summary API and draft API use Adaption to select an intent and permitted actions. Python calculates amounts and formats the response. Check for AI Gateway and a matching Adaption validation log for each live answer. Local fallback, speech playback and reconciliation calculations do not demonstrate model inference.
+
+Use only synthetic questions. Invoice questions, status codes and allowed actions may go to Adaption. Requests can consume credits. No credentials belong in chat, Git or screenshots. Nothing is sent to clients. Use Ctrl+C to end the session.
 
 ## Limitations
 Local synthetic prototype. No production authentication or statutory filing. Advanced demo totals include duplicate source rows. Treat them as raw uploads. Monthly evidence and FY engagement checklists have different denominators.
