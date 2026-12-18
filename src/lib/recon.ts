@@ -24,7 +24,7 @@ export const normInvoice = (s: string): string =>
 export const normSupplier = (s: string): string => String(s || '').trim().toUpperCase();
 
 const INVOICE_KEYS = ['invoice', 'invoice_id', 'invoice_no', 'invoiceno', 'invoice_number', 'bill_no', 'billno', 'invoiceid'];
-const SUPPLIER_KEYS = ['supplier', 'supplier_name', 'party', 'party_name', 'vendor', 'vendor_name', 'suppliername'];
+const SUPPLIER_KEYS = ['supplier', 'supplier_name', 'party', 'party_name', 'vendor', 'vendor_name', 'suppliername', 'supplier_id'];
 const VALUE_KEYS = ['taxable_value', 'taxablevalue', 'taxable', 'value', 'amount', 'taxable_amount'];
 const GSTIN_KEYS = ['gstin', 'supplier_gstin', 'suppliergstin', 'party_gstin'];
 
