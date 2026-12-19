@@ -1,0 +1,48 @@
+{
+  "run_id": "rec-60ddb1de",
+  "client_id": "C001",
+  "period": "2026-11",
+  "summary": {
+    "purchase_total": "23000.00",
+    "gstr2b_total": "17500.00",
+    "canonical_purchase_total": "23000.00",
+    "canonical_gstr2b_total": "17500.00",
+    "matched": 1,
+    "mismatched": 1,
+    "missing_in_2b": 1,
+    "missing_in_books": 0,
+    "duplicate_rows": 0,
+    "unique_exceptions": 2,
+    "total_exceptions": 2,
+    "difference": "5500.00",
+    "canonical_difference": "5500.00"
+  },
+  "findings": [
+    {
+      "finding_id": "F-05DCA0",
+      "invoice_id": "INV-002",
+      "supplier_id": "33AABCL5678G1Z9",
+      "status": "VALUE_MISMATCH",
+      "severity": "MEDIUM",
+      "books_value": "8000.00",
+      "gstr2b_value": "7500.00",
+      "difference": "500.00",
+      "source_row_number": 3,
+      "explanation": "Taxable value mismatch on INV-002: Books INR 8000.00 vs GSTR-2B INR 7500.00 (difference INR 500.00).",
+      "recommended_action": "Verify original tax invoice and credit/debit notes for CA review."
+    },
+    {
+      "finding_id": "F-4E042C",
+      "invoice_id": "INV-003",
+      "supplier_id": "33AADCS9012H1Z4",
+      "status": "MISSING_IN_2B",
+      "severity": "HIGH",
+      "books_value": "5000.00",
+      "gstr2b_value": null,
+      "difference": null,
+      "source_row_number": 4,
+      "explanation": "Invoice INV-003 (INR 5000.00) is in Purchase Register but absent in GSTR-2B.",
+      "recommended_action": "Request supplier GSTR-1 filing confirmation; do not treat as confirmed tax loss."
+    }
+  ]
+}

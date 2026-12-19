@@ -227,7 +227,12 @@ export const useStore = create<State & Actions>()(
           const latestRec = dash.latest_reconciliation as Record<string, unknown> | null | undefined;
           if (latestRec?.client_id && /^\d{4}-\d{2}$/.test(String(latestRec.period))) {
             const k = draftKey(String(latestRec.client_id), String(latestRec.period));
-            reconResults[k] = mapReconFromBackend(latestRec);
+            const cached = reconResults[k];
+            const latest = mapReconFromBackend(latestRec);
+            // The persisted snapshot omits canonical findings. Preserve only an
+            // exact same-run validated response, never evidence from another run.
+            reconResults[k] = cached?.reviewData && cached.runId && cached.runId === latest.runId
+              ? cached : latest;
           }
 
           set({
@@ -526,3 +531,4 @@ export const useDraftKey = () =>
   useStore(s => draftKey(s.selectedClientId, toBackendPeriod(s.taxMonth, s.financialYear)));
 
 export { draftKey, engagementChecklist, p };
+

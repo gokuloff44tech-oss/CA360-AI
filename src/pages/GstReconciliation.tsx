@@ -13,6 +13,9 @@ import {
 import { displayPeriod, mapReconFromBackend, toBackendPeriod } from '@/lib/backendSync';
 import { apiCall, apiUpload, downloadCsv, exportRows, parseCsvText } from '@/lib/service';
 import { draftKey, useStore } from '@/store/useStore';
+import { readReview } from '@/lib/reviewData';
+import ReviewPanel from '@/components/gst/ReviewPanel';
+import { formatInr } from '@/components/gst/formatInr';
 
 const STEPS = ['Validating records', 'Matching invoices', 'Checking differences', 'Preparing findings'];
 
@@ -43,6 +46,16 @@ function ScopedReconciliation() {
   const hasDraft = !!s.reconDrafts[key];
 
   const exceptions = useMemo(() => result?.rows ?? [], [result]);
+  const reviewData = result?.reviewData ?? null;
+  const reviewFinding = selected?.findingId ? reviewData?.findings.find(f => f.id === selected.findingId) : undefined;
+  const selectFinding = (findingId: string) => {
+    const match = exceptions.find(r => r.findingId === findingId);
+    if (!match) {
+      setCsvError('The finding has no corresponding review record. Run reconciliation again.');
+      return;
+    }
+    setNotice(''); setReviewerNote(''); setSelected(match);
+  };
 
   const loadSample = () => {
     setCustomBooks(null);
@@ -81,7 +94,7 @@ function ScopedReconciliation() {
     }
     const booksText = customBooks ?? samplePurchaseCsv;
     const b2bText = custom2b ?? sampleGstr2bCsv;
-    setRunning(true); setCsvError('');
+    setRunning(true); setCsvError(''); setSelected(null);
 
     if (s.backendOnline) {
       try {
@@ -98,7 +111,10 @@ function ScopedReconciliation() {
         const resp = await apiUpload<{ reconciliation?: Record<string, unknown> }>('/api/reconciliation/run', form);
         if (resp?.reconciliation) {
           setStepIdx(3);
+          const validated = readReview(resp, s.selectedClientId, toBackendPeriod(period, s.financialYear));
           const mapped = mapReconFromBackend(resp.reconciliation, booksFile || 'purchase_register.csv', file2b || 'gstr2b.csv');
+          mapped.runId = validated.runId;
+          mapped.reviewData = validated;
           mapped.clientId = s.selectedClientId;
           mapped.period = displayPeriod(toBackendPeriod(period, s.financialYear));
           s.setReconResult(key, mapped);
@@ -140,14 +156,17 @@ function ScopedReconciliation() {
 
   const exportResults = () => {
     if (!result) return;
-    const rows = result.rows.map(r => [
-      result.clientId, result.period, r.invoiceId, r.supplier, r.supplierGstin,
-      r.booksValue === null ? '' : r.booksValue / 100,
-      r.gstr2bValue === null ? '' : r.gstr2bValue / 100,
-      r.difference / 100, r.status, r.reason, r.findingId ?? '',
-      r.sourceBooks ?? '', r.sourceRowsBooks?.join(', ') || r.sourceRowBooks || '',
-      r.source2b ?? '', r.sourceRows2b?.join(', ') || r.sourceRow2b || '',
-    ]);
+    const rows = result.rows.map(r => {
+      const finding = reviewData?.findings.find(f => f.id === r.findingId);
+      return [
+        result.clientId, result.period, r.invoiceId, r.supplier, r.supplierGstin,
+        finding ? finding.booksValue ?? '' : r.booksValue === null ? '' : r.booksValue / 100,
+        finding ? finding.twoBValue ?? '' : r.gstr2bValue === null ? '' : r.gstr2bValue / 100,
+        finding ? finding.difference ?? '' : r.difference / 100, r.status, finding?.explanation ?? r.reason, r.findingId ?? '',
+        r.sourceBooks ?? '', r.sourceRowsBooks?.join(', ') || r.sourceRowBooks || '',
+        r.source2b ?? '', r.sourceRows2b?.join(', ') || r.sourceRow2b || '',
+      ];
+    });
     downloadCsv(`gst_reconciliation_${client?.name ?? 'client'}_${period}.csv`, exportRows([
       ['Client ID','Period','Invoice','Supplier','Supplier ID','Books Value','GSTR-2B Value',
        'Difference','Status','Reason','Finding ID','Books file','Books rows','2B file','2B rows'],
@@ -193,16 +212,16 @@ function ScopedReconciliation() {
           </div>
           <label className="btn-secondary cursor-pointer">
             <Upload size={15} /> Purchase register (CSV)
-            <input type="file" accept=".csv" hidden onChange={handleCsv('books')} />
+            <input type="file" accept=".csv" hidden disabled={running || saving} onChange={handleCsv('books')} />
           </label>
           <label className="btn-secondary cursor-pointer">
             <Upload size={15} /> GSTR-2B (CSV)
-            <input type="file" accept=".csv" hidden onChange={handleCsv('2b')} />
+            <input type="file" accept=".csv" hidden disabled={running || saving} onChange={handleCsv('2b')} />
           </label>
-          <button className="btn-secondary" onClick={loadSample}><FileSpreadsheet size={15} /> Load Sample Data</button>
-          <button className="btn-primary" disabled={running} onClick={run}><Play size={15} /> {running ? 'Running…' : 'Run Reconciliation'}</button>
-          <button className="btn-secondary" onClick={() => { s.resetRecon(key); setCustomBooks(null); setCustom2b(null); setBooksFile(''); setFile2b(''); }}><RotateCcw size={15} /> Reset</button>
-          <button className="btn-secondary" disabled={!result} onClick={exportResults}><Download size={15} /> Export Results</button>
+          <button className="btn-secondary" disabled={running || saving} onClick={loadSample}><FileSpreadsheet size={15} /> Load Sample Data</button>
+          <button className="btn-primary" disabled={running || saving} onClick={run}><Play size={15} /> {running ? 'Running…' : 'Run Reconciliation'}</button>
+          <button className="btn-secondary" disabled={running || saving} onClick={() => { s.resetRecon(key); setSelected(null); setCsvError(''); setCustomBooks(null); setCustom2b(null); setBooksFile(''); setFile2b(''); }}><RotateCcw size={15} /> Reset</button>
+          <button className="btn-secondary" disabled={!result || running || !!csvError} onClick={exportResults}><Download size={15} /> Export Results</button>
         </div>
         {(booksFile || file2b) && (
           <p className="mt-2 text-[11.5px] text-ink-500">
@@ -240,7 +259,7 @@ function ScopedReconciliation() {
               : 'Load the sample data or upload your own CSV files, then run the reconciliation. Both files must belong to the selected client and period.'}
             action={
               <div className="flex gap-2">
-                {!hasDraft && <button className="btn-secondary" onClick={loadSample}><FileSpreadsheet size={15} /> Load Sample Data</button>}
+                {!hasDraft && <button className="btn-secondary" disabled={running || saving} onClick={loadSample}><FileSpreadsheet size={15} /> Load Sample Data</button>}
                 <button className="btn-primary" onClick={run}><Play size={15} /> Run Reconciliation</button>
               </div>
             }
@@ -256,8 +275,12 @@ function ScopedReconciliation() {
         </div>
       )}
 
-      {result && t && !running && (
+      {reviewData && !running && !csvError && <ReviewPanel data={reviewData} loading={false} error={null} onSelect={selectFinding} />}
+      {result && t && !running && !csvError && (
+
         <>
+          {!reviewData && <>
+          <p className="mt-4 text-xs text-ink-500">{s.backendOnline ? 'Saved comparison — rerun to load the full evidence review.' : 'Local demo comparison'}</p>
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mt-4">
             {[
               { label: 'Purchase invoices', value: String(t.matched + t.mismatches + t.missingIn2b + t.duplicates), tone: 'blue' },
@@ -291,7 +314,10 @@ function ScopedReconciliation() {
             <p className="mt-1.5 text-[13px] text-ink-600 dark:text-ink-300 whitespace-pre-line leading-relaxed">{summary}</p>
           </div>
 
-          <div className="card mt-4 overflow-x-auto">
+          </>}
+          <details open={!reviewData} className="mt-4">
+          <summary className="cursor-pointer font-semibold text-sm">All invoice records</summary>
+          <div className="card mt-2 overflow-x-auto">
             <table className="w-full min-w-[860px]">
               <thead className="border-b border-ink-200 dark:border-navy-600">
                 <tr>
@@ -304,26 +330,28 @@ function ScopedReconciliation() {
               <tbody className="divide-y divide-ink-100 dark:divide-navy-700">
                 {exceptions.map(r => {
                   const state = s.gstExceptionStatus[r.id];
+                  const finding = reviewData?.findings.find(f => f.id === r.findingId);
                   return (
                     <tr key={r.id} className="row-hover cursor-pointer" onClick={() => { setNotice(''); setSelected(r); setReviewerNote(''); }}>
                       <td className="td font-semibold tabular text-ink-900 dark:text-white">{r.invoiceId}</td>
                       <td className="td text-ink-600 dark:text-ink-300">{r.supplier}</td>
-                      <td className="td tabular text-right">{r.booksValue !== null ? fmtRupees(r.booksValue) : '—'}</td>
-                      <td className="td tabular text-right">{r.gstr2bValue !== null ? fmtRupees(r.gstr2bValue) : 'Missing'}</td>
+                      <td className="td tabular text-right">{finding ? formatInr(finding.booksValue) : r.booksValue !== null ? fmtRupees(r.booksValue) : '—'}</td>
+                      <td className="td tabular text-right">{finding ? formatInr(finding.twoBValue) : r.gstr2bValue !== null ? fmtRupees(r.gstr2bValue) : 'Missing'}</td>
                       <td className={`td tabular text-right font-semibold ${r.difference > 0 ? 'text-red-600' : r.difference < 0 ? 'text-amber-600' : 'text-ink-500'}`}>
-                        {r.difference ? `${r.difference > 0 ? '+' : ''}${fmtRupees(r.difference)}` : '—'}
+                        {finding ? formatInr(finding.difference) : r.difference ? `${r.difference > 0 ? '+' : ''}${fmtRupees(r.difference)}` : '—'}
                       </td>
                       <td className="td">
                         <Badge tone={r.status === 'Matched' ? 'green' : r.status === 'Value Mismatch' ? 'amber' : r.status === 'Duplicate' ? 'gray' : 'red'}>{r.status}</Badge>
                       </td>
                       <td className="td">{state ? <Badge tone={state === 'Sent for Review' ? 'blue' : 'teal'}>{state}</Badge> : <span className="text-ink-400 text-[12px]">—</span>}</td>
-                      <td className="td text-right"><ArrowRight size={14} className="text-ink-400 inline" /></td>
+                      <td className="td text-right"><button type="button" aria-label={`Open record ${r.invoiceId}`} className="btn-secondary !p-1" onClick={e => { e.stopPropagation(); setNotice(''); setSelected(r); setReviewerNote(''); }}><ArrowRight size={14} /></button></td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
+          </details>
         </>
       )}
 
@@ -386,29 +414,29 @@ function ScopedReconciliation() {
               <div className="grid grid-cols-3 px-3.5 py-2.5 tabular">
                 <span className="text-ink-900 dark:text-white">{selected.sourceBooks ?? '—'}</span>
                 <span className="text-right text-ink-500">{(selected.sourceRowsBooks?.join(', ') || selected.sourceRowBooks) ?? '—'}</span>
-                <span className="text-right font-semibold text-ink-900 dark:text-white">{selected.booksValue !== null ? fmtRupees(selected.booksValue) : 'Missing'}</span>
+                <span className="text-right font-semibold text-ink-900 dark:text-white">{reviewFinding ? formatInr(reviewFinding.booksValue) : selected.booksValue !== null ? fmtRupees(selected.booksValue) : 'Missing'}</span>
               </div>
               <div className="grid grid-cols-3 px-3.5 py-2.5 tabular border-t border-ink-100 dark:border-navy-700">
                 <span className="text-ink-900 dark:text-white">{selected.source2b ?? '—'}</span>
                 <span className="text-right text-ink-500">{(selected.sourceRows2b?.join(', ') || selected.sourceRow2b) ?? '—'}</span>
-                <span className="text-right font-semibold text-ink-900 dark:text-white">{selected.gstr2bValue !== null ? fmtRupees(selected.gstr2bValue) : 'Missing'}</span>
+                <span className="text-right font-semibold text-ink-900 dark:text-white">{reviewFinding ? formatInr(reviewFinding.twoBValue) : selected.gstr2bValue !== null ? fmtRupees(selected.gstr2bValue) : 'Missing'}</span>
               </div>
               <div className="grid grid-cols-3 px-3.5 py-2.5 tabular border-t border-ink-200 dark:border-navy-600 bg-ink-100/60 dark:bg-navy-700/50">
                 <span className="font-semibold text-ink-900 dark:text-white">Difference</span>
                 <span />
                 <span className={`text-right font-bold ${selected.difference === 0 ? 'text-emerald-600' : 'text-red-600'}`}>
-                  {selected.difference !== 0 ? fmtRupees(selected.difference) : 'Nil'}
+                  {reviewFinding ? formatInr(reviewFinding.difference) : selected.difference !== 0 ? fmtRupees(selected.difference) : 'Nil'}
                 </span>
               </div>
             </div>
 
             <div>
               <div className="label">Reason flagged</div>
-              <div className="rounded-[10px] bg-amber-50 border border-amber-200 text-amber-800 px-3.5 py-2.5 text-[12.5px]">{selected.reason}</div>
+              <div className="rounded-[10px] bg-amber-50 border border-amber-200 text-amber-800 px-3.5 py-2.5 text-[12.5px]">{reviewFinding?.explanation ?? selected.reason}</div>
             </div>
             <div>
               <div className="label">Recommended next action</div>
-              <div className="rounded-[10px] bg-blue-50 border border-blue-200 text-blue-800 px-3.5 py-2.5 text-[12.5px]">{selected.recommendedAction}</div>
+              <div className="rounded-[10px] bg-blue-50 border border-blue-200 text-blue-800 px-3.5 py-2.5 text-[12.5px]">{reviewFinding?.recommendedAction ?? selected.recommendedAction}</div>
             </div>
             <div>
               <label className="label">Reviewer notes</label>
@@ -456,3 +484,4 @@ function checkColumns(rows: Record<string, string>[]) {
   const { records, parseErrors } = parseReconCsv(rows);
   return { records, parseErrors: parseErrors.join(' ') };
 }
+

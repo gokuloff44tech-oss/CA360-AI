@@ -16,6 +16,7 @@ import type {
   UploadedDoc,
 } from '@/types';
 import { API_BASE, apiCall, isDemoMode } from '@/lib/service';
+import { readReview, type ReviewData } from '@/lib/reviewData';
 
 const MONTH_TO_NUM: Record<string, string> = {
   january: '01',
@@ -282,7 +283,14 @@ export function mapReconFromBackend(
   const booksTotal = Math.round(Number(summary.purchase_total ?? rec.books_total ?? 0) * 100);
   const gstr2bTotal = Math.round(Number(summary.gstr2b_total ?? rec.gstr2b_total ?? 0) * 100);
 
+  // Old database snapshots may lack canonical findings. Keep the legacy display for them.
+  let reviewData: ReviewData | undefined;
+  if (typeof rec.client_id === 'string' && typeof rec.period === 'string') {
+    try { reviewData = readReview(rec, rec.client_id, rec.period); } catch { /* legacy snapshot */ }
+  }
   return {
+    runId: typeof (rec.run_id ?? rec.id) === 'string' ? String(rec.run_id ?? rec.id) : undefined,
+    reviewData,
     ranAt: String(rec.created_at ?? new Date().toISOString()),
     clientId: String(rec.client_id ?? 'c1'),
     period: displayPeriod(String(rec.period ?? '')),
@@ -359,3 +367,4 @@ export async function fetchWorkspaceSnapshot() {
   ]);
   return { dash, clientsResp, docsResp, regResp, statusResp };
 }
+

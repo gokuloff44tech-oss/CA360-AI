@@ -1,0 +1,107 @@
+{
+  "id": "rec-5a4ba6b8",
+  "run_id": "rec-5a4ba6b8",
+  "client_id": "C001",
+  "period": "2026-11",
+  "total_records": 3,
+  "matched_count": 1,
+  "exception_count": 2,
+  "books_total": 23000.0,
+  "gstr2b_total": 17500.0,
+  "variance": 5500.0,
+  "rows": [
+    {
+      "invoice_no": "INV-001",
+      "supplier_id": "33AAACV1234F1Z2",
+      "finding_id": null,
+      "books_rows": [
+        2
+      ],
+      "gstr2b_rows": [
+        2
+      ],
+      "supplier": "Vanguard Yarns Pvt Ltd",
+      "books": 10000.0,
+      "gstr_2b": 10000.0,
+      "difference": 0.0,
+      "status": "Matched",
+      "severity": "success"
+    },
+    {
+      "invoice_no": "INV-002",
+      "supplier_id": "33AABCL5678G1Z9",
+      "finding_id": "F-AE91C8",
+      "books_rows": [
+        3
+      ],
+      "gstr2b_rows": [
+        3
+      ],
+      "supplier": "Lakshmi Dyeing Works",
+      "books": 8000.0,
+      "gstr_2b": 7500.0,
+      "difference": 500.0,
+      "status": "\u20b9500 difference",
+      "severity": "warning"
+    },
+    {
+      "invoice_no": "INV-003",
+      "supplier_id": "33AADCS9012H1Z4",
+      "finding_id": "F-F5A5BF",
+      "books_rows": [
+        4
+      ],
+      "gstr2b_rows": [],
+      "supplier": "Southern Logistics LLP",
+      "books": 5000.0,
+      "gstr_2b": null,
+      "difference": 5000.0,
+      "status": "Missing in 2B",
+      "severity": "error"
+    }
+  ],
+  "summary": {
+    "purchase_total": "23000.00",
+    "gstr2b_total": "17500.00",
+    "canonical_purchase_total": "23000.00",
+    "canonical_gstr2b_total": "17500.00",
+    "matched": 1,
+    "mismatched": 1,
+    "missing_in_2b": 1,
+    "missing_in_books": 0,
+    "duplicate_rows": 0,
+    "unique_exceptions": 2,
+    "total_exceptions": 2,
+    "difference": "5500.00",
+    "canonical_difference": "5500.00"
+  },
+  "findings": [
+    {
+      "finding_id": "F-AE91C8",
+      "invoice_id": "INV-002",
+      "supplier_id": "33AABCL5678G1Z9",
+      "status": "VALUE_MISMATCH",
+      "severity": "MEDIUM",
+      "books_value": "8000.00",
+      "gstr2b_value": "7500.00",
+      "difference": "500.00",
+      "source_row_number": 3,
+      "explanation": "Taxable value mismatch on INV-002: Books INR 8000.00 vs GSTR-2B INR 7500.00 (difference INR 500.00).",
+      "recommended_action": "Verify original tax invoice and credit/debit notes for CA review."
+    },
+    {
+      "finding_id": "F-F5A5BF",
+      "invoice_id": "INV-003",
+      "supplier_id": "33AADCS9012H1Z4",
+      "status": "MISSING_IN_2B",
+      "severity": "HIGH",
+      "books_value": "5000.00",
+      "gstr2b_value": null,
+      "difference": null,
+      "source_row_number": 4,
+      "explanation": "Invoice INV-003 (INR 5000.00) is in Purchase Register but absent in GSTR-2B.",
+      "recommended_action": "Request supplier GSTR-1 filing confirmation; do not treat as confirmed tax loss."
+    }
+  ],
+  "draft_action": "Request missing invoice evidence (inv-003) and review the \u20b9500 difference on inv-002 before CA approval."
+}
