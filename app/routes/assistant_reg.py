@@ -12,7 +12,13 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
-from app.ai.knowledge import build_gemini_prompt, build_workspace_context, compose_grounded_reply
+from app.ai.knowledge import (
+    build_gemini_prompt,
+    build_workspace_context,
+    compose_grounded_reply,
+    detect_and_execute_jarvis_action,
+    format_jarvis_briefing,
+)
 from app.ai.llm import (
     call_ai_gateway,
     generate_gemini_response,
@@ -206,6 +212,7 @@ def assistant_chat(body: AssistantChatRequest):
     else:
         evidence = _collect_client_evidence(body.client_id, target_period)
     allowed_ids = [e["finding_id"] for e in evidence]
+    executed_action = detect_and_execute_jarvis_action(body.question, body.client_id, target_period, evidence)
     ctx = build_workspace_context(
         body.client_id,
         target_period,
@@ -219,7 +226,8 @@ def assistant_chat(body: AssistantChatRequest):
         "question": body.question,
         "evidence": evidence,
         "context": ctx,
-        "history": body.history[-6:],
+        "executed_action": executed_action,
+        "history": body.history[-8:],
     }
     ai_resp, status = call_ai_gateway("/chat", gateway_payload) if evidence else (None, "no_findings")
     if status == "live_ai" and ai_resp and str(ai_resp.get("answer") or "").strip():
@@ -233,34 +241,124 @@ def assistant_chat(body: AssistantChatRequest):
             "answer": str(ai_resp["answer"]).strip(),
             "citations": ai_resp.get("citations") or [],
             "evidence_ids": returned_ids,
+            "executed_action": executed_action,
             "review_required": True,
             "mode": "live_ai",
             "ai_service_used": True,
         }
 
-    gemini_prompt = build_gemini_prompt(body.question, ctx, history=body.history)
-    gemini_answer = generate_gemini_response(gemini_prompt)
+    gemini_prompt = build_gemini_prompt(
+        body.question,
+        ctx,
+        history=body.history,
+        executed_action=executed_action,
+    )
+    gemini_answer = generate_gemini_response(gemini_prompt, ASK_CA360_SYSTEM_PROMPT)
     if gemini_answer:
         return {
             "answer": gemini_answer,
             "citations": [],
             "evidence_ids": allowed_ids,
+            "executed_action": executed_action,
             "review_required": True,
             "mode": "live_gemini",
         }
 
     # Rich deterministic workspace & project RAG answer (never pretends to be live AI)
-    answer, citations = compose_grounded_reply(body.question, ctx, evidence)
+    if executed_action:
+        answer = (
+            f"**CA360 Jarvis Action Executed**\n\n"
+            f"{executed_action['message']}\n\n"
+            "_All actions remain subject to Chartered Accountant oversight. No filings or emails were sent automatically._"
+        )
+        citations: List[Dict[str, Any]] = []
+    else:
+        answer, citations = compose_grounded_reply(body.question, ctx, evidence)
 
     return {
         "answer": answer,
         "citations": citations,
         "evidence_ids": allowed_ids,
+        "executed_action": executed_action,
         "review_required": True,
         "mode": "deterministic_fallback",
         "ai_service_used": False,
         "ai_service_status": status,
     }
+
+
+class JarvisKnowledgeCreateRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=200)
+    content: str = Field(min_length=5, max_length=4000)
+    category: str = Field(default="sop", max_length=64)
+    keywords: List[str] = []
+    scope: str = "firm"
+    client_id: Optional[str] = None
+    created_by: str = Field(default="Partner CA", max_length=128)
+
+    @field_validator("title", "content")
+    @classmethod
+    def _strip_req(cls, v: str, info) -> str:
+        return _strip_non_empty(v, info.field_name)
+
+
+@router.get("/api/assistant/briefing")
+def assistant_briefing(client_id: Optional[str] = None, period: Optional[str] = None):
+    """Return real-time firm-wide + active client CA Jarvis briefing from live SQLite records."""
+    db.ensure_initialized()
+    clients = db.list_clients(include_archived=False)
+    active = db.get_client(client_id) if client_id else (clients[0] if clients else None)
+    if not active:
+        raise HTTPException(status_code=404, detail="No active client found")
+    target_period = period or active["financial_period"]
+    evidence = _collect_client_evidence(active["id"], target_period)
+    ctx = build_workspace_context(active["id"], target_period, evidence)
+    return {
+        "briefing": format_jarvis_briefing(ctx, evidence),
+        "server_time_ist": ctx["server_time_ist"],
+        "pulse": ctx["firm_live_pulse"],
+        "client": ctx["client"],
+        "evidence_ids": [e["finding_id"] for e in evidence],
+    }
+
+
+@router.get("/api/assistant/knowledge")
+def list_assistant_knowledge(client_id: Optional[str] = None):
+    """List custom trained Jarvis knowledge entries plus live database training stats."""
+    db.ensure_initialized()
+    entries = db.list_jarvis_knowledge(client_id=client_id, include_firm=True)
+    return {
+        "entries": entries,
+        "stats": db.get_jarvis_live_stats(),
+    }
+
+
+@router.post("/api/assistant/knowledge")
+def create_assistant_knowledge(body: JarvisKnowledgeCreateRequest):
+    """Teach CA360 Jarvis a new real-time firm SOP, GST rule, or client note."""
+    db.ensure_initialized()
+    if body.scope == "client" and body.client_id and not db.get_client(body.client_id):
+        raise HTTPException(status_code=404, detail="Client not found")
+    entry = db.add_jarvis_knowledge(
+        title=body.title,
+        content=body.content,
+        category=body.category,
+        keywords=body.keywords,
+        scope=body.scope,
+        client_id=body.client_id,
+        created_by=body.created_by,
+    )
+    return {"entry": entry, "stats": db.get_jarvis_live_stats()}
+
+
+@router.delete("/api/assistant/knowledge/{knowledge_id}")
+def delete_assistant_knowledge(knowledge_id: str):
+    """Remove a custom trained Jarvis knowledge entry."""
+    db.ensure_initialized()
+    deleted = db.delete_jarvis_knowledge(knowledge_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Knowledge entry not found")
+    return {"deleted": True, "id": knowledge_id, "stats": db.get_jarvis_live_stats()}
 
 
 @router.post("/api/assistant/summarize")

@@ -118,12 +118,18 @@ def _extract_gemini_text(payload: Dict[str, Any]) -> str:
     return ""
 
 
-def generate_gemini_response(prompt: str) -> Optional[str]:
+def generate_gemini_response(prompt: str, system_instruction: Optional[str] = None) -> Optional[str]:
     """Call Google AI Studio (Gemini) when GEMINI_API_KEY is configured; return None on unavailability."""
     if not is_gemini_configured():
         return None
     key = (os.getenv("GEMINI_API_KEY") or get_settings().gemini_api_key or "").strip()
-    timeout = httpx.Timeout(12.0, connect=3.0)
+    timeout = httpx.Timeout(15.0, connect=3.0)
+    payload: Dict[str, Any] = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"maxOutputTokens": 1200, "temperature": 0.2},
+    }
+    if system_instruction and system_instruction.strip():
+        payload["systemInstruction"] = {"parts": [{"text": system_instruction.strip()}]}
     try:
         with httpx.Client(timeout=timeout) as client:
             for model in GEMINI_MODELS:
@@ -132,10 +138,7 @@ def generate_gemini_response(prompt: str) -> Optional[str]:
                     resp = client.post(
                         url,
                         params={"key": key},
-                        json={
-                            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                            "generationConfig": {"maxOutputTokens": 900, "temperature": 0.25},
-                        },
+                        json=payload,
                     )
                     if resp.status_code == 200:
                         text = _extract_gemini_text(resp.json() if resp.content else {})

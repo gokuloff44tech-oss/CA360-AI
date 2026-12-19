@@ -1,7 +1,7 @@
 import {
-  AlertCircle, ArrowLeft, Check, CheckCircle2, ClipboardCheck, Copy,
+  AlertCircle, ArrowLeft, Brain, Check, CheckCircle2, ClipboardCheck, Copy,
   ExternalLink, FileSpreadsheet, FileText, Landmark, Languages, Mic,
-  Paperclip, Plus, Scale, Send, ShieldCheck, Sparkles, Square, Volume2, X,
+  Paperclip, Plus, Scale, Send, ShieldCheck, Sparkles, Square, Trash2, Volume2, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -135,6 +135,25 @@ export default function Assistant() {
   const [voiceIdInput, setVoiceIdInput] = useState(s.elevenlabsVoiceId);
   const [testingStatus, setTestingStatus] = useState(false);
   const [setupFeedback, setSetupFeedback] = useState<{ success: boolean; message: string } | null>(null);
+
+  // Jarvis real-time knowledge trainer modal state
+  const [brainOpen, setBrainOpen] = useState(false);
+  const [brainLoading, setBrainLoading] = useState(false);
+  const [brainEntries, setBrainEntries] = useState<Array<{
+    id: string; scope: string; client_id?: string | null; category: string;
+    title: string; keywords: string[]; content: string; created_by: string; created_at: string;
+  }>>([]);
+  const [brainStats, setBrainStats] = useState<{
+    active_clients: number; documents: number; open_findings: number;
+    open_tasks: number; overdue_tasks: number; pending_reviews: number;
+    trained_rules: number; server_time_ist: string;
+  } | null>(null);
+  const [kTitle, setKTitle] = useState('');
+  const [kCategory, setKCategory] = useState('sop');
+  const [kScope, setKScope] = useState<'firm' | 'client'>('firm');
+  const [kKeywords, setKKeywords] = useState('');
+  const [kContent, setKContent] = useState('');
+  const [kFeedback, setKFeedback] = useState<{ success: boolean; message: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -297,6 +316,7 @@ export default function Assistant() {
             answer?: string;
             evidence_ids?: string[];
             citations?: Array<{ source: string; document_type?: string; provision?: string; url?: string }>;
+            executed_action?: { type: string; id: string; title: string; status: string; route: string; label: string; message: string } | null;
             mode?: string;
           }>('/api/assistant/chat', {
             method: 'POST',
@@ -304,25 +324,35 @@ export default function Assistant() {
               client_id: s.selectedClientId,
               period: period,
               question: q,
-              history: updatedHistory.slice(-6).map(m => ({ role: m.role, text: m.text })),
+              history: updatedHistory.slice(-8).map(m => ({ role: m.role, text: m.text })),
               attached_document_id: uploadedDocId,
             }),
           });
           if (chat?.answer) {
+            const evList: Array<{ label: string; kind: 'gst' | 'doc' | 'task'; refId: string }> = (chat.evidence_ids ?? []).map(
+              eid => ({ label: `Finding ${eid}`, kind: 'gst' as const, refId: eid }),
+            );
+            if (chat.executed_action) {
+              const kind = chat.executed_action.route.includes('tasks') ? 'task' : 'doc';
+              evList.unshift({ label: chat.executed_action.label, kind, refId: chat.executed_action.id });
+            }
             reply = {
               id: `m${Date.now()}r`,
               role: 'assistant',
               text: chat.answer,
               at: new Date().toISOString(),
-              evidence: (chat.evidence_ids ?? []).map(eid => ({ label: `Finding ${eid}`, kind: 'gst' as const, refId: eid })),
+              evidence: evList,
               citations: chat.citations,
               source:
                 chat.mode === 'live_gemini'
-                  ? 'Google Gemini • live'
+                  ? 'CA360 Jarvis • Gemini Live + Real-Time DB'
                   : chat.mode === 'live_ai'
-                    ? 'AI Gateway'
-                    : 'Rule-based fallback',
+                    ? 'CA360 Jarvis • AI Gateway'
+                    : 'CA360 Jarvis • Real-Time SQLite RAG',
             };
+            if (chat.executed_action) {
+              void s.syncWorkspace();
+            }
           }
           if (!reply) throw new Error('No answer received');
         } catch (err) {
@@ -416,25 +446,90 @@ export default function Assistant() {
 
   const segments = chatLang === 'ta'
     ? [
-        ['CA360 பற்றி', 'CA360 AI என்றால் என்ன?', Sparkles],
+        ['Live Briefing', 'Give me my live CA morning briefing', Brain],
         ['GST ஒப்பீடு', 'Which invoices require attention?', Scale],
+        ['CA360 பற்றி', 'CA360 AI என்றால் என்ன?', Sparkles],
         ['Scenario A/B/C', 'Walk through Scenario A, B, and C', FileSpreadsheet],
-        ['Duplicate Check', 'How does duplicate detection work?', Copy],
         ['விடுபட்ட ஆவணங்கள்', 'Which documents are missing?', FileText],
-        ['Audit Checks', 'What checks does Audit & Verification run?', ShieldCheck],
         ['CA Review', 'How does the CA review workflow work?', ClipboardCheck],
         ['GST விதிகள் (IMS)', 'How does IMS affect GSTR-3B ITC claims?', Landmark],
       ] as const
     : [
-        ['About CA360 AI', 'What is CA360 AI and how does it help CA firms?', Sparkles],
+        ['Live Briefing', 'Give me my live CA morning briefing', Brain],
+        ['Clients Attention', 'Which clients need attention right now?', ShieldCheck],
         ['GST Recon', 'Explain the INR 500 discrepancy and which invoices require attention.', Scale],
-        ['Scenarios A/B/C', 'Walk through Scenario A, B, and C for Kovai Precision', FileSpreadsheet],
-        ['Duplicate Check', 'How does duplicate detection work?', Copy],
+        ['Create Task (INV-002)', 'Create a follow-up task for INV-002', ClipboardCheck],
         ['Missing Docs', 'Which documents are missing?', FileText],
-        ['Audit Checks', 'What checks does Audit & Verification run?', ShieldCheck],
-        ['Human Review', 'How does the CA review workflow work?', ClipboardCheck],
+        ['Reviewer Notes', 'Show saved reviewer notes for this client', Copy],
         ['GST IMS Rules', 'How does IMS affect GSTR-3B ITC claims?', Landmark],
       ] as const;
+
+  const loadJarvisBrain = useCallback(async () => {
+    setBrainLoading(true);
+    try {
+      const res = await apiCall<{
+        entries: typeof brainEntries;
+        stats: NonNullable<typeof brainStats>;
+      }>(`/api/assistant/knowledge?client_id=${encodeURIComponent(s.selectedClientId)}`);
+      if (res) {
+        setBrainEntries(res.entries ?? []);
+        setBrainStats(res.stats ?? null);
+      }
+    } catch (err) {
+      setKFeedback({ success: false, message: (err as Error).message });
+    }
+    setBrainLoading(false);
+  }, [s.selectedClientId]);
+
+  const handleSaveKnowledge = async () => {
+    if (!kTitle.trim() || !kContent.trim()) return;
+    setBrainLoading(true);
+    setKFeedback(null);
+    try {
+      const res = await apiCall<{ entry: (typeof brainEntries)[number]; stats: NonNullable<typeof brainStats> }>(
+        '/api/assistant/knowledge',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            title: kTitle.trim(),
+            content: kContent.trim(),
+            category: kCategory,
+            scope: kScope,
+            client_id: kScope === 'client' ? s.selectedClientId : null,
+            keywords: kKeywords.split(',').map(k => k.trim()).filter(Boolean),
+          }),
+        },
+      );
+      if (res?.entry) {
+        setBrainEntries(prev => [res.entry, ...prev]);
+        setBrainStats(res.stats);
+        setKTitle('');
+        setKKeywords('');
+        setKContent('');
+        setKFeedback({ success: true, message: `Trained CA360 Jarvis: "${res.entry.title}" saved to live memory.` });
+      }
+    } catch (err) {
+      setKFeedback({ success: false, message: (err as Error).message });
+    }
+    setBrainLoading(false);
+  };
+
+  const handleDeleteKnowledge = async (id: string) => {
+    setBrainLoading(true);
+    try {
+      const res = await apiCall<{ deleted: boolean; stats: NonNullable<typeof brainStats> }>(
+        `/api/assistant/knowledge/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+      );
+      if (res?.deleted) {
+        setBrainEntries(prev => prev.filter(e => e.id !== id));
+        setBrainStats(res.stats);
+      }
+    } catch (err) {
+      setKFeedback({ success: false, message: (err as Error).message });
+    }
+    setBrainLoading(false);
+  };
 
   const handleTestKey = async () => {
     setTestingStatus(true);
@@ -511,6 +606,20 @@ export default function Assistant() {
               <option key={c.id} value={c.id} className="bg-[#09152e] text-white">{c.name}</option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => {
+              setKFeedback(null);
+              setBrainOpen(true);
+              void loadJarvisBrain();
+            }}
+            className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 bg-white/10 text-cyan-200 hover:bg-cyan-500/20 ring-1 ring-cyan-400/30"
+            title="Train CA360 Jarvis with real-time firm SOPs & rules"
+          >
+            <Brain size={12} className="text-cyan-300" />
+            <span className="hidden sm:inline">Train AI</span>
+          </button>
 
           <button
             type="button"
@@ -895,6 +1004,125 @@ export default function Assistant() {
             <span>{setupFeedback.message}</span>
           </div>
         )}
+      </Modal>
+
+      {/* CA360 Jarvis Real-Time Knowledge Trainer Modal */}
+      <Modal
+        open={brainOpen}
+        onClose={() => setBrainOpen(false)}
+        title="CA360 Jarvis — Real-Time Data & Knowledge Trainer"
+        width="max-w-2xl"
+      >
+        <div className="space-y-4 text-[13px] text-ink-900 dark:text-white">
+          {brainStats && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="rounded-xl bg-slate-50 dark:bg-navy-800 border border-ink-200 dark:border-navy-600 p-2.5">
+                <p className="text-[11px] text-ink-500">Active Clients</p>
+                <p className="text-lg font-bold">{brainStats.active_clients}</p>
+              </div>
+              <div className="rounded-xl bg-slate-50 dark:bg-navy-800 border border-ink-200 dark:border-navy-600 p-2.5">
+                <p className="text-[11px] text-ink-500">Open Findings</p>
+                <p className="text-lg font-bold text-amber-600">{brainStats.open_findings}</p>
+              </div>
+              <div className="rounded-xl bg-slate-50 dark:bg-navy-800 border border-ink-200 dark:border-navy-600 p-2.5">
+                <p className="text-[11px] text-ink-500">Open Tasks</p>
+                <p className="text-lg font-bold">{brainStats.open_tasks}</p>
+              </div>
+              <div className="rounded-xl bg-slate-50 dark:bg-navy-800 border border-ink-200 dark:border-navy-600 p-2.5">
+                <p className="text-[11px] text-ink-500">Trained Rules</p>
+                <p className="text-lg font-bold text-cyan-600">{brainStats.trained_rules}</p>
+              </div>
+              <p className="col-span-2 sm:col-span-4 text-[11px] text-ink-500">
+                Live DB synced at <strong>{brainStats.server_time_ist}</strong> • {brainStats.documents} documents • {brainStats.pending_reviews} pending CA reviews • {brainStats.overdue_tasks} overdue tasks
+              </p>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-ink-200 dark:border-navy-600 p-3.5 space-y-2.5">
+            <p className="font-semibold text-sm">Teach Jarvis a New Rule, Firm SOP, or Client Preference</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                className="input sm:col-span-2"
+                placeholder="Rule / SOP title (e.g. GSTR-2B Follow-Up SLA)"
+                value={kTitle}
+                onChange={e => setKTitle(e.target.value)}
+              />
+              <select className="input" value={kCategory} onChange={e => setKCategory(e.target.value)}>
+                <option value="sop">Firm SOP</option>
+                <option value="gst_rule">GST Rule</option>
+                <option value="client_note">Client Note</option>
+                <option value="qa">Q&amp;A Guidance</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <select className="input" value={kScope} onChange={e => setKScope(e.target.value as 'firm' | 'client')}>
+                <option value="firm">Scope: Firm-wide (all clients)</option>
+                <option value="client">Scope: {client?.name ?? 'Current client'} only</option>
+              </select>
+              <input
+                className="input"
+                placeholder="Keywords (comma-separated, e.g. sla, gstr2b, followup)"
+                value={kKeywords}
+                onChange={e => setKKeywords(e.target.value)}
+              />
+            </div>
+            <textarea
+              className="input min-h-[72px]"
+              placeholder="Write the exact guidance CA360 Jarvis should remember and apply in real time..."
+              value={kContent}
+              onChange={e => setKContent(e.target.value)}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-ink-500">Stored persistently in SQLite &amp; injected into Gemini + RAG prompts.</span>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={brainLoading || !kTitle.trim() || !kContent.trim()}
+                onClick={handleSaveKnowledge}
+              >
+                {brainLoading ? 'Saving…' : 'Teach Jarvis'}
+              </button>
+            </div>
+          </div>
+
+          {kFeedback && (
+            <div className={`rounded-xl px-3.5 py-2 text-[12.5px] flex items-center gap-2 ${kFeedback.success ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
+              {kFeedback.success ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+              <span>{kFeedback.message}</span>
+            </div>
+          )}
+
+          <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+            <p className="font-semibold text-xs uppercase tracking-wide text-ink-500">
+              Active Trained Memory ({brainEntries.length})
+            </p>
+            {brainEntries.length === 0 ? (
+              <p className="text-xs text-ink-500 py-2">No custom rules saved yet. Add your first firm SOP or client preference above.</p>
+            ) : (
+              brainEntries.map(item => (
+                <div key={item.id} className="rounded-xl border border-ink-200 dark:border-navy-600 p-2.5 flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-[13px] truncate">
+                      {item.title}{' '}
+                      <span className="text-[10.5px] font-medium px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-200 ml-1">
+                        {item.scope === 'firm' ? 'Firm-wide' : 'Client'} • {item.category}
+                      </span>
+                    </p>
+                    <p className="text-xs text-ink-600 dark:text-ink-300 mt-0.5">{item.content}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteKnowledge(item.id)}
+                    className="p-1.5 rounded-lg text-ink-400 hover:text-red-600 hover:bg-red-50 flex-shrink-0"
+                    title="Delete entry"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       </Modal>
     </div>
   );

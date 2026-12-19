@@ -2009,3 +2009,175 @@ def recompute_client_status(
             new_status = "Ready for CA Review"
 
         return update_client_readiness(client_id, score, new_status, pending, conn=c)
+
+
+def _row_to_jarvis_knowledge(row: sqlite3.Row) -> Dict[str, Any]:
+    try:
+        kws = json.loads(row["keywords_json"] or "[]")
+    except Exception:
+        kws = []
+    return {
+        "id": row["id"],
+        "scope": row["scope"],
+        "client_id": row["client_id"],
+        "category": row["category"],
+        "title": row["title"],
+        "keywords": kws if isinstance(kws, list) else [],
+        "content": row["content"],
+        "created_by": row["created_by"],
+        "created_at": row["created_at"],
+    }
+
+
+def add_jarvis_knowledge(
+    title: str,
+    content: str,
+    category: str = "sop",
+    keywords: Optional[List[str]] = None,
+    scope: str = "firm",
+    client_id: Optional[str] = None,
+    created_by: str = "Partner CA",
+    conn: Optional[sqlite3.Connection] = None,
+) -> Dict[str, Any]:
+    """Persist a custom CA firm SOP, GST rule, or client note for Ask CA360 Jarvis."""
+    clean_scope = "client" if scope == "client" and client_id else "firm"
+    clean_client_id = client_id if clean_scope == "client" else None
+    clean_kws = [k.strip().lower() for k in (keywords or []) if str(k).strip()]
+    entry_id = f"JK-{uuid.uuid4().hex[:8].upper()}"
+    ts = now_str()
+    with _use_conn(conn) as c:
+        c.execute(
+            """
+            INSERT INTO jarvis_knowledge (
+                id, scope, client_id, category, title, keywords_json, content, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                entry_id,
+                clean_scope,
+                clean_client_id,
+                (category or "sop").strip().lower(),
+                title.strip(),
+                json.dumps(clean_kws),
+                content.strip(),
+                (created_by or "Partner CA").strip(),
+                ts,
+            ),
+        )
+        add_audit_log(
+            client_id=clean_client_id or "global",
+            agent_name=created_by,
+            action="JARVIS_KNOWLEDGE_ADDED",
+            permission_check="SAVED",
+            detail=f"Trained Jarvis ({clean_scope}): {title.strip()}",
+            related_record_id=entry_id,
+            conn=c,
+        )
+        row = c.execute("SELECT * FROM jarvis_knowledge WHERE id = ?", (entry_id,)).fetchone()
+        return _row_to_jarvis_knowledge(row)
+
+
+def list_jarvis_knowledge(
+    client_id: Optional[str] = None,
+    include_firm: bool = True,
+    conn: Optional[sqlite3.Connection] = None,
+) -> List[Dict[str, Any]]:
+    """Return firm-wide trained entries and/or entries strictly scoped to client_id."""
+    with _use_conn(conn) as c:
+        if client_id and include_firm:
+            rows = c.execute(
+                """
+                SELECT * FROM jarvis_knowledge
+                WHERE scope = 'firm' OR (scope = 'client' AND client_id = ?)
+                ORDER BY created_at DESC
+                """,
+                (client_id,),
+            ).fetchall()
+        elif client_id:
+            rows = c.execute(
+                "SELECT * FROM jarvis_knowledge WHERE scope = 'client' AND client_id = ? ORDER BY created_at DESC",
+                (client_id,),
+            ).fetchall()
+        else:
+            rows = c.execute(
+                "SELECT * FROM jarvis_knowledge ORDER BY created_at DESC",
+            ).fetchall()
+        return [_row_to_jarvis_knowledge(r) for r in rows]
+
+
+def delete_jarvis_knowledge(
+    knowledge_id: str,
+    conn: Optional[sqlite3.Connection] = None,
+) -> bool:
+    """Delete a custom Jarvis training entry by ID."""
+    with _use_conn(conn) as c:
+        row = c.execute("SELECT id, client_id, title FROM jarvis_knowledge WHERE id = ?", (knowledge_id,)).fetchone()
+        if not row:
+            return False
+        c.execute("DELETE FROM jarvis_knowledge WHERE id = ?", (knowledge_id,))
+        add_audit_log(
+            client_id=row["client_id"] or "global",
+            agent_name="Partner CA",
+            action="JARVIS_KNOWLEDGE_DELETED",
+            permission_check="DELETED",
+            detail=f"Removed Jarvis entry: {row['title']}",
+            related_record_id=knowledge_id,
+            conn=c,
+        )
+        return True
+
+
+def get_jarvis_live_stats(conn: Optional[sqlite3.Connection] = None) -> Dict[str, Any]:
+    """Return real-time firm-wide counts powering the CA360 Jarvis briefing & brain modal."""
+    from datetime import datetime, timedelta, timezone
+
+    try:
+        from zoneinfo import ZoneInfo
+
+        ist_tz = ZoneInfo("Asia/Kolkata")
+    except Exception:
+        ist_tz = timezone(timedelta(hours=5, minutes=30), name="IST")
+
+    now_utc = datetime.now(timezone.utc)
+    now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    now_ist = now_utc.astimezone(ist_tz).strftime("%d %b %Y, %I:%M %p IST")
+    today_iso = now_utc.strftime("%Y-%m-%d")
+    with _use_conn(conn) as c:
+        active_clients = int(
+            c.execute("SELECT COUNT(*) AS cnt FROM clients WHERE status != 'Archived' AND archived_at IS NULL").fetchone()["cnt"]
+        )
+        documents = int(c.execute("SELECT COUNT(*) AS cnt FROM documents").fetchone()["cnt"])
+        recon_runs = int(c.execute("SELECT COUNT(*) AS cnt FROM reconciliation_runs").fetchone()["cnt"])
+        open_findings = int(
+            c.execute("SELECT COUNT(*) AS cnt FROM findings WHERE UPPER(COALESCE(review_status, '')) NOT IN ('RESOLVED', 'CLOSED')").fetchone()["cnt"]
+        )
+        open_tasks = int(
+            c.execute("SELECT COUNT(*) AS cnt FROM tasks WHERE UPPER(COALESCE(status, '')) != 'COMPLETED'").fetchone()["cnt"]
+        )
+        overdue_tasks = int(
+            c.execute(
+                "SELECT COUNT(*) AS cnt FROM tasks WHERE UPPER(COALESCE(status, '')) != 'COMPLETED' AND due_date < ? AND due_date != ''",
+                (today_iso,),
+            ).fetchone()["cnt"]
+        )
+        pending_reviews = int(
+            c.execute("SELECT COUNT(*) AS cnt FROM reviews WHERE UPPER(COALESCE(status, '')) = 'PENDING_REVIEW'").fetchone()["cnt"]
+        ) + int(
+            c.execute("SELECT COUNT(*) AS cnt FROM approval_queue WHERE status = 'Pending CA Approval'").fetchone()["cnt"]
+        )
+        activity_events = int(c.execute("SELECT COUNT(*) AS cnt FROM activity_logs").fetchone()["cnt"])
+        trained_rules = int(c.execute("SELECT COUNT(*) AS cnt FROM jarvis_knowledge").fetchone()["cnt"])
+        return {
+            "active_clients": active_clients,
+            "documents": documents,
+            "reconciliation_runs": recon_runs,
+            "open_findings": open_findings,
+            "open_tasks": open_tasks,
+            "overdue_tasks": overdue_tasks,
+            "pending_reviews": pending_reviews,
+            "activity_events": activity_events,
+            "trained_rules": trained_rules,
+            "server_time_utc": now_iso,
+            "server_time_ist": now_ist,
+            "server_date": today_iso,
+        }

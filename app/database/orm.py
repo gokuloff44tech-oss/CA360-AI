@@ -295,3 +295,18 @@ class AppStateORM(Base):
 
     key: Mapped[str] = mapped_column(String(128), primary_key=True)
     value: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class JarvisKnowledgeORM(Base):
+    __tablename__ = "jarvis_knowledge"
+    __table_args__ = (Index("ix_jarvis_knowledge_scope_client", "scope", "client_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(32), nullable=False, default="firm")
+    client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    category: Mapped[str] = mapped_column(String(64), nullable=False, default="sop")
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    keywords_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False, default="Partner CA")
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)

@@ -97,8 +97,10 @@ async def guard(request: Request, call_next):
              and secrets.compare_digest(token.encode(), session_token(password, expiry).encode()))
     if not valid and not secrets.compare_digest(auth.encode(), expected):
         return JSONResponse({"detail": "Team login required"}, 401, headers=private)
-    if path.startswith("/api/assistant/") and path not in {
-            "/api/assistant/chat", "/api/assistant/followup", "/api/assistant/summarize"}:
+    if path.startswith("/api/assistant/") and not (
+        path in {"/api/assistant/chat", "/api/assistant/followup", "/api/assistant/summarize", "/api/assistant/briefing", "/api/assistant/knowledge"}
+        or path.startswith("/api/assistant/knowledge/")
+    ):
         return JSONResponse({"detail": "Disabled on this demo"}, 403, headers=private)
     if path.startswith("/api/assistant/"):
         with lock:
