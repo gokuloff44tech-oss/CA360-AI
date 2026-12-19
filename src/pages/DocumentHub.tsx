@@ -1,3 +1,4 @@
+import ClientMail from '@/components/ClientMail';
 import {
   AlertCircle, CheckCircle2, Copy, FileSpreadsheet, FileText, Hash,
   Image as ImageIcon, Info, Trash2, Upload, X,
@@ -34,7 +35,7 @@ export default function DocumentHub() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   const docs = s.documents.filter(d => d.clientId === s.selectedClientId && d.period === s.financialYear);
-  const have = new Set(docs.map(d => d.category));
+  const have = new Set(docs.filter(d => d.status !== 'Missing').map(d => d.category));
   const missing = engagementChecklist.filter(c => !have.has(c));
 
   const addFiles = useCallback(async (files: FileList | File[]) => {
@@ -194,6 +195,12 @@ export default function DocumentHub() {
         subtitle={`Upload, categorise and verify documents for ${client?.name ?? 'the selected client'} — FY ${s.financialYear}. CSV files are parsed in the browser; other formats require backend OCR.`}
         actions={!s.backendOnline && <button className="btn-secondary" onClick={loadSampleDocs}><FileSpreadsheet size={15} /> Load Sample Documents</button>}
       />
+
+      {client && client.status !== 'Archived' && <ClientMail
+        key={JSON.stringify([client.id, client.contactEmail, s.financialYear, s.taxMonth])}
+        client={client} missing={missing.filter(category => !s.documents.some(d =>
+          d.clientId === client.id && d.period === toBackendPeriod(s.taxMonth, s.financialYear) &&
+          d.category === category && d.status !== 'Missing'))} />}
 
       <div className="grid lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 space-y-4">
